@@ -1,0 +1,46 @@
+# dsh-git-versions
+
+简体中文 | [English](README.en.md)
+
+DSH 插件：管理从 Git 安装的插件版本。补上 Host 只允许“升到钉死 commit”的空缺，支持列出仓库版本、降级、平级换 commit，并在失败时回滚。
+
+## 功能
+
+- 「Git 版本」标签页：列出当前 profile 的 Git 来源插件、已装版本与 commit、可用版本（语义化标签，或按清单版本折叠的分支提交）。
+- 插件详情页区块：只在当前包来自 Git 时出现。
+- 切换：确认弹窗写清源与目标、离线提示、兼容性风险确认、构建脚本逐项批准；失败自动回滚。
+- 只读 Agent 工具 `git_plugin_versions`。
+
+完整说明见 [docs/DETAIL.md](docs/DETAIL.md)（英文见 [docs/DETAIL.en.md](docs/DETAIL.en.md)）。
+
+## 安装
+
+仓库：[github.com/AkotaP/dsh-git-versions](https://github.com/AkotaP/dsh-git-versions)。本包是标准 DSH bundle（`dsh.bundle.patch` + `dsh.client`），从仓库安装有以下方式：
+
+1. **设置 → 插件 → 添加插件**，粘贴 `git+https://github.com/AkotaP/dsh-git-versions`（也接受简写 `github:AkotaP/dsh-git-versions`）。
+2. 有插件管理工具时，`install_bundle` 的 `target` 传同一个 spec。
+3. **手工**：profile `package.json` 的 `dependencies` 写
+   `"dsh-git-versions": "git+https://github.com/AkotaP/dsh-git-versions"`，
+   `dsh.profile.bundles` 加入 `"dsh-git-versions"`，再在 profile 目录执行 `pnpm install`。
+4. 本地开发仍可用 `"dsh-git-versions": "link:<本目录>"`。
+
+固定到某个提交：`git+https://github.com/AkotaP/dsh-git-versions#<40 位 commit>`（本插件自己也能识别并管理这种钉死来源）。
+
+`engines.dsh` 要求 `>=0.2.3-alpha.2`。
+
+## 配置
+
+设置 → 插件 → 已安装 → `dsh-git-versions` 的包页面里有配置区，保存即生效；键与默认值见 [docs/DETAIL.md](docs/DETAIL.md#配置)。也可在 profile 的 `cordis.patch.yml` 覆盖 `git-versions` 行的 `config`。
+
+## 开发
+
+```bash
+node tools/build-client.mjs        # 由 src/client.js 生成 client.js
+node --test --test-isolation=none "test/**/*.test.js"
+```
+
+宿主半的只读健康路由：`GET /git-versions/health`（仅回环）。
+
+## 许可
+
+MIT

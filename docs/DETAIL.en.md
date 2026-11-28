@@ -1,0 +1,82 @@
+# Git versions
+
+English | [简体中文](DETAIL.md)
+
+Lists the plugins in the current profile that were installed from Git, reads the versions their repositories offer, and switches one plugin to any of them, downgrades included. A switch checks compatibility first and rolls back to the previous version when the target fails.
+
+## Install
+
+From the repository: **Settings → Plugins → Add plugin**, and paste `git+https://github.com/AkotaP/dsh-git-versions` (the shorthand `github:AkotaP/dsh-git-versions` works too). The manual profile-dependency form and how to pin a commit are in the [README](../README.en.md#install).
+
+## Where it appears
+
+- **Settings → Plugins → Git versions**: every Git-sourced bundle with its installed version and commit; check one or all, unfold a version list, switch from it.
+- **Bundle detail page → Git versions section**: shown only for a bundle that came from Git; same data as the tab.
+- An empty tab means the profile has no Git dependency. Registry versions stay in the plugin page section that already lists them.
+
+## Where versions come from
+
+1. `git ls-remote` reads tags and heads; tag names are filtered by semantic version first.
+2. Each candidate tag is fetched at depth 1 and its `package.json` is read: the manifest `version` is displayed, and the tag name only orders the list.
+3. A tag name that disagrees with the manifest is displayed by the manifest and marked as mismatched.
+4. A repository without semantic tags falls back to walking the default branch and collapsing on manifest version changes.
+5. Two commits of one version collapse to the one with the newer commit date.
+
+Bare repositories live under `<DSH_HOME>/cache/git-versions/<sha1 of the url>`, evicted least-recently-used first within a 512 MiB budget. `ls-remote` answers are cached for five minutes per process.
+
+## What a switch does
+
+1. Resolve the target version to a full commit and read that commit manifest.
+2. Judge DSH compatibility from the manifest; an incompatible target requires the risk checkbox in the UI.
+3. Record the installed version, commit and enablement as the rollback point.
+4. Remove the dependency through the plugin manager.
+5. Install `git+<repository>#<commit>` (plus `&path:<subdir>` for a monorepo) and verify that the installed package and version are the requested ones.
+6. On failure, reinstall the recorded commit and report both outcomes honestly.
+
+A target that declares install scripts stops for per-item approval; nothing is approved by default. A profile without hot reload reports that DSH must be restarted.
+
+## Compatibility
+
+`engines.dsh` decides alone; otherwise each `@deepseek-ai/dsh*` peer range is checked. The running version is read from the DSH installation manifest. An unreadable range shows as unknown rather than blocking the switch, because the plugin manager validates again during installation.
+
+## Configuration
+
+Open **Settings → Plugins → Installed → `dsh-git-versions` → the configuration area on this package page**. Changes apply on save: the fields are volatile, they are written to the profile patch layer, and they survive plugin upgrades. The form carries zh/en copy, a success/failure status line, and a read-only notice; a deployment without the settings service shows "unavailable" instead of crashing.
+
+The same keys may be overridden under the row's `config` in the profile `cordis.patch.yml`; a missing or malformed value falls back to its default.
+
+| Key | Default | Form | Meaning |
+|---|---|---|---|
+| `includePrerelease` | `false` | ✓ | List pre-release tags by default |
+| `verifyManifests` | `true` | ✓ | Fetch each version and read its manifest |
+| `maxVersions` | `50` | ✓ | Versions returned per repository (1–500) |
+| `concurrency` | `2` | ✓ | Concurrent shallow fetches (1–8) |
+| `timeoutMs` | `8000` | ✓ | Deadline of one Git command (1000–120000) |
+| `indexTtlMs` | `300000` | ✓ | `ls-remote` cache lifetime (0–86400000) |
+| `cacheBytes` | `536870912` | ✓ (entered in MiB) | Bare repository cache budget |
+| `cacheDir` | `<DSH_HOME>/cache/git-versions` | — | Cache location; patch only, takes effect after a reload |
+
+| Key | Default | Meaning |
+|---|---|---|
+
+## Safety boundaries
+
+- Only read-only Git plumbing runs (`ls-remote`, `fetch`, `show`, `log`); no script from a repository is executed. Without a working tree there is no filter, hook, LFS download, or symlink creation.
+- Git children get a scrubbed environment: no inherited `GIT_*` override, no terminal prompt, no askpass. Credentials stay with the system Git configuration.
+- The HTTP route admits loopback peers, same-origin requests and a per-process token injected into the page; a write also requires the page confirmation.
+- URLs are shown and logged without user information; the plugin stores no credentials.
+
+## Known limits
+
+- Only the current profile is managed. Another profile needs this plugin enabled in it.
+- `git` must be on PATH; when it is missing the version list reports that, and installed plugins keep running.
+- No registry versions, no automatic upgrade, no background polling.
+- For an unpinned Git dependency the installed commit is read best-effort from pnpm module metadata; without it the version alone is shown and the rollback uses the saved spec.
+- A private repository needs credentials the system Git already holds; the plugin never asks interactively.
+
+## Troubleshooting
+
+- Empty tab: check that the profile `dependencies` hold a `git+…`, `github:…` or `https://…` value.
+- A version list reports a network failure: run the same `git ls-remote <url>` in a terminal.
+- `bundle-in-use`: disable the layer that holds the package first.
+- `restart-required`: restart DSH; the UI never claims the switch is already in effect.

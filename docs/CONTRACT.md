@@ -1,0 +1,281 @@
+# dsh-git-versions 接口契约
+
+本文件是宿主半与客户端半之间的冻结契约。两端各自实现，任何字段增删都要先改本文件。
+
+## 1. 运行形态
+
+- 包名 `dsh-git-versions`，宿主半入口 `index.js`（Node ESM），客户端半入口 `client.js`（由 `src/client.js` 经 `tools/build-client.mjs` 包装成 `window.__ModuleLoader__.load`）。
+- 宿主半注入 `webServer`、`pluginManager`，并在 `ctx.profileContext` 存在时读取 profile 目录与安装清单。
+- 客户端半注入 `slots`、`locale`，注册 `plugins.tab` 与 `plugins.detail.section` 两个槽位条目。
+- 浏览器通过同源 HTTP 前缀 `/git-versions` 访问宿主半；不直接使用 Typert 远程客户端。
+
+## 2. 鉴权
+
+三条校验同时成立才受理请求，缺一返回 403 JSON `{ "error": "..." }`。
+
+1. `req.socket.remoteAddress` 属于回环地址（`127.0.0.1`、`::1`、`::ffff:127.0.0.1`）。
+2. 同源：存在 `Sec-Fetch-Site` 时必须是 `same-origin` 或 `none`；存在 `Origin` 时其 host 必须等于 `Host` 头。
+3. 进程级令牌：请求头 `x-git-versions-token` 等于宿主注入页面的令牌；`/handshake` 与 SSE 的 `?token=` 例外。
+
+宿主用 `webServer.tapIndex` 在 `</head>` 前注入 `window.__DSH_GIT_VERSIONS_TOKEN__ = "<token>"`，令牌每个宿主进程一个，插件热重载不失效。
+
+## 3. 路由
+
+`transport` 为 `file` 时 `url` 是 `file:///…` 本地仓库地址，`sshUrl` 为 `undefined`；本地仓库同样支持列出与切换。
+
+所有响应 `Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`；未知路径 404，方法不符 405。
+
+### 3.1 `GET /git-versions/handshake`
+
+返回 `{ "token": string }`。用于页面在插件激活前就已加载、因此拿不到注入令牌的情形。
+
+### 3.2 `GET /git-versions/overview[?refresh=1]`
+
+返回：
+
+```json
+{
+  "dshVersion": "0.2.3-alpha.2",
+  "profile": "desktop",
+  "fetchedAt": 1764316800000,
+  "rows": [GitRow],
+  "notes": [string]
+}
+```
+
+`GitRow`：
+
+```json
+{
+  "name": "@noob-stupid/dsh-plugin-console",
+  "version": "0.5.12",
+  "source": "git+https://github.com/Noob-stupid/dsh-plugin-hub.git",
+  "enabled": true,
+  "installed": true,
+  "removable": true,
+  "title": "Plugin console",
+  "description": "…",
+  "git": {
+    "origin": "github.com/Noob-stupid/dsh-plugin-hub",
+    "url": "https://github.com/Noob-stupid/dsh-plugin-hub.git",
+    "subdir": "packages/console",
+    "pinned": null,
+    "transport": "https"
+  },
+  "installedCommit": "21eb297b47c0a9957f9a7107b0a4738356c371c2",
+  "error": null
+}
+```
+
+- `rows` 只含来源是 Git 的 profile 依赖，按名称升序。`pinned` 是已保存规格里钉死的完整 40 位 commit，未钉死为 `null`。
+- `installedCommit` 尽力而为：从 `node_modules/.modules.yaml` 的 `hoistedLocations` 键里取（`#<sha>` 或 `tarball/<sha>`），取不到为 `null`，不编造。
+- `error` 为 `{ "code": string, "message": string }` 或 `null`；出现时该行仍要显示，但禁用切换。
+
+### 3.3 `GET /git-versions/health`
+
+无令牌也可读，仅限回环。返回 `{ "loaded": true, "profile": string | null, "dshVersion": string | null, "rows": number, "config": { "service": boolean, "found": boolean, "revision": number | null } }`，用于确认宿主半已加载、settings 是否已把本插件的行投影成可编辑表单。不泄漏包名、版本内容或配置值。
+
+### 3.4 `GET /git-versions/versions?name=<pkg>[&refresh=1][&includePrerelease=1]`
+
+返回 `VersionList`：
+
+```json
+{
+  "name": "graph-memory",
+  "url": "https://github.com/adoresever/graph-memory.git",
+  "subdir": null,
+  "fetchedAt": 1764316800000,
+  "hasTags": true,
+  "installedVersion": "0.9.1",
+  "installedCommit": "5841b1987c3967998818764c9d4238add5f3aa7c",
+  "versions": [GitVersion],
+  "omitted": 0,
+  "failure": null
+}
+```
+
+`GitVersion`：
+
+```json
+{
+  "version": "0.9.1",
+  "commit": "5841b1987c3967998818764c9d4238add5f3aa7c",
+  "ref": "v0.9.1",
+  "channel": "stable",
+  "publishedAt": 1759363200000,
+  "manifestVersion": "0.9.1",
+  "tagMismatch": false,
+  "compatibility": { "compatible": true, "unknown": false, "runtimeVersion": "0.2.3-alpha.2", "requirements": {} },
+  "hasBuildScript": false,
+  "installed": true
+}
+```
+
+- `channel`：`stable` | `prerelease` | `branch`。默认只返回 `stable`；`includePrerelease=1` 时连同 `prerelease`。`branch` 只在仓库没有任何 semver 标签时作为退化结果返回。
+- `compatible` 为 `false` 时允许切换，但必须带 `acceptRisk: true`。`unknown: true` 表示本机无法判定（例如清单读不出），UI 按“未知”显示，不当作不兼容。
+- `omitted` 是因 `maxVersions` 截断而未列出的数量。
+- `failure` 为 `{ "kind": "network" | "denied" | "git-unavailable" | "timeout" | "too-large" | "unknown", "message": string }` 或 `null`；非空时 `versions` 仍可能是部分结果。
+
+### 3.5 `POST /git-versions/switch`
+
+请求体：
+
+```json
+{ "name": "graph-memory", "version": "0.9.0", "commit": "<40 位 sha>", "acceptRisk": false, "approvedBuilds": [], "requestId": "uuid" }
+```
+
+`commit` 可选但推荐：省略时由宿主按 `name` 与 `version` 重新解析一次版本列表取对应 commit。
+
+返回 `SwitchResult`：
+
+```json
+{
+  "name": "graph-memory",
+  "requestId": "uuid",
+  "from": { "version": "0.9.1", "commit": "5841…" },
+  "to": { "version": "0.9.0", "commit": "a1b2…" },
+  "ok": true,
+  "application": "applied",
+  "removed": true,
+  "installed": true,
+  "rollback": null,
+  "pendingBuilds": [],
+  "requiresRisk": false,
+  "exemption": null,
+  "error": null,
+  "nextStep": null
+}
+```
+
+- `application` 取 `ChangeResult.application` 的值：`applied` | `restart-required` | `overridden` | `failed` | `cancelled`。
+- `requiresRisk: true` 表示目标版本与当前 DSH 不兼容而请求没带 `acceptRisk`；此时未执行任何操作，`ok: false`，`error.code = "incompatible-version"`。
+- `pendingBuilds` 非空表示目标包有未批准的构建脚本、安装已回滚；UI 逐项勾选后带 `approvedBuilds` 重试。
+- `rollback` 非空表示安装失败后执行过回滚，其结构同 `{ "application": string, "ok": boolean, "error": {…} | null }`。
+- `exemption` 为 `{ "granted": boolean, "packageVersion": string, "runtimeVersion": string } | null`。目标版本与当前 DSH 不兼容且请求带了 `acceptRisk: true` 时，宿主先写入该版本豁免再安装；安装与回滚都失败时撤销这次新写的豁免，原本已存在的豁免不动。
+- `nextStep` 是给用户看的一句话（已本地化的键见客户端字典：宿主只回 `restart-required` / `retry` / `null`）。
+
+### 3.6 `POST /git-versions/cancel`
+
+请求体 `{ "requestId": string }`，返回 `{ "status": "cancelled" | "too-late" | "not-running" }`。
+
+### 3.7 `GET /git-versions/events?token=<token>`
+
+SSE。事件名 `message`，`data` 为 JSON，`type` 字段区分：
+
+```json
+{ "type": "install-log", "requestId": "uuid", "stream": "stdout", "text": "…" }
+{ "type": "install-state", "requestId": "uuid", "phase": "installing" | "applying" | "cancelling", "attempt": { "registry": null, "index": 1, "total": 1 } }
+```
+
+连接建立时先发 `{ "type": "ready" }`，每 15 秒发一次注释行 `: ping`。客户端断线后按 1s、2s、5s 退避重连。
+
+## 4. 宿主模块接口
+
+### 4.1 `src/spec.js`
+
+```js
+parseGitSource(spec) -> GitSource | undefined
+// GitSource = { spec, origin, url, sshUrl, subdir, pinned, transport: 'https' | 'ssh' | 'file' }
+pinnedSpec(source, commit) -> string
+isSemverTag(name) -> { version, prerelease } | undefined
+stripUserInfo(text) -> string
+shortSha(sha) -> string
+```
+
+### 4.2 `src/git.js`
+
+```js
+gitEnv(env) -> Record<string,string>
+runGit(args, options) -> Promise<{ code, stdout, stderr, timedOut, overflowed }>
+classifyGitFailure(text) -> "network" | "denied" | "git-unavailable" | "timeout"
+```
+
+### 4.3 `src/repository.js`
+
+```js
+class RepositoryCache {
+  constructor({ dir, maxBytes, timeoutMs, logger })
+  async ensure(source)
+  async lsRemote(source, { signal }) -> string
+  async fetchRef(source, ref, { depth, signal }) -> string   // ref 为完整 ref 名，返回解析后的 commit
+  async fetchCommit(source, commit, { signal }) -> boolean
+  async readFile(source, commit, path, { signal }) -> { text, truncated }
+  async commitDate(source, commit) -> number | undefined
+  async recentCommits(source, ref, limit) -> [{ commit, date }]
+  async sweep()
+}
+```
+
+### 4.4 `src/versions.js`
+
+```js
+parseLsRemote(text) -> { head, symref, tags: [{ name, sha }], branches: [{ name, sha }] }
+collapseVersions(entries) -> Version[]      // 按 version 去重，保留 commit 更新者
+compareSemver(a, b) -> number
+satisfiesRange(version, range) -> boolean
+class VersionResolver {
+  constructor({ repository, runtimeVersion, config, logger })
+  async list(source, options) -> VersionList
+  async resolveCommit(source, { version, signal }) -> string | undefined
+}
+```
+
+### 4.5 `src/switch.js`
+
+```js
+class SwitchExecutor {
+  constructor({ pluginManager, versions, runtimeVersion, logger, profileDir })
+  async switchBundle({ name, version, commit, acceptRisk, approvedBuilds, requestId, signal }) -> SwitchResult
+}
+```
+
+## 5. 客户端半
+
+- `src/client.js` 是模块体：`const React = require("react")`，末尾 `module.exports = { apply, inject, __internals }`。
+- `inject = ["slots", "locale"]`。
+- 槽位 1：`{ name: "plugins.tab", id: "git-versions", order: 40, label: () => t("tabLabel"), locale: "dsh-git-versions" }`。
+- 槽位 2：`{ name: "plugins.detail.section", id: "git-versions-detail", order: 60, locale: "dsh-git-versions" }`；subject 不是 Git 来源包时返回 `null`。
+- 样式：模块作用域建一个 `style[data-plugin-css="dsh-git-versions/ui.css"]`，类名一律 `gitv-` 前缀，只用 `--dsw-alias-*` 与 `--dsw-radius-*` 主题变量，不 import `@deepseek-ai/dsh-client-ui-primitives`。
+- 文案：`ctx.locale.register("dsh-git-versions", { zh: {...}, en: {...} })` 后 `ctx.locale.bind("dsh-git-versions")`；字典键即本文件的语义键。
+
+## 6. 配置项（`cordis.patch.yml` 的 `config`）
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `indexTtlMs` | 300000 | `ls-remote` 结果缓存时长 |
+| `verifyManifests` | true | 是否逐版本浅取并读 `package.json` |
+| `maxVersions` | 50 | 单仓库最多返回版本数 |
+| `concurrency` | 2 | 并发浅取数 |
+| `timeoutMs` | 8000 | 单条 git 命令超时 |
+| `cacheBytes` | 536870912 | 裸仓库缓存上限 |
+| `includePrerelease` | false | 默认是否列出预发布 |
+| `cacheDir` | `<DSH_HOME>/cache/git-versions` | 裸仓库缓存目录 |
+
+配置缺失或类型不对时逐项回落默认值，不抛错。
+
+## 7. 配置通道（volatile）
+
+宿主半导出 schemastery \`Config\`，可编辑字段全部 \`.volatile()\`；Loader 行 id 为 \`git-versions\`，这就是设置的命名空间。
+
+字段（名称、类型、默认、范围）：
+
+| 字段 | 类型 | 默认 | 范围 |
+|---|---|---|---|
+| \`includePrerelease\` | boolean | false | — |
+| \`verifyManifests\` | boolean | true | — |
+| \`maxVersions\` | number | 50 | 1–500 |
+| \`concurrency\` | number | 2 | 1–8 |
+| \`timeoutMs\` | number | 8000 | 1000–120000 |
+| \`indexTtlMs\` | number | 300000 | 0–86400000 |
+| \`cacheBytes\` | number | 536870912 | ≥1048576 |
+| \`cacheDir\` | string | 空 | 不 volatile，只在 patch 中配置 |
+
+客户端半：
+
+- \`inject\` 包含 \`configForms\`；
+- 用 \`ctx.get('configForms')?.get('git-versions')\` 取表单（参数是行 id）；
+- \`getSnapshot()\` 返回 \`{ status: 'loading' | 'ready' | 'unavailable', value, base, user, revision, writable }\`；
+- \`subscribe(listener)\`、\`set(field, value) -> Promise<boolean>\`、\`unset(field)\`；
+- 注册 \`plugins.bundle.config\`，\`key\` 为包名 \`dsh-git-versions\`，\`summary\` 一行、\`page\` 完整表单。
+
+宿主半通过 \`liveConfig\` 读 volatile 引用（\`ref.get()\`），缓存与解析器在每次请求前重新读取配置，因此保存后无需重载插件。

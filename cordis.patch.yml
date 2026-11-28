@@ -1,0 +1,6 @@
+# This bundle contributes one Host row: version discovery, switching and the routes the
+# Client half reads. The Client half is declared by `dsh.client` in package.json.
+- insert:
+    - id: git-versions
+      name: dsh-git-versions
+      config: {}

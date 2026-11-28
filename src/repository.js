@@ -1,0 +1,355 @@
+/**
+ * One bare repository per remote URL under the plugin cache: fetched by depth, without file contents,
+ * and read by object id. A working tree would run filters, hooks, LFS downloads, and symlink creation
+ * from untrusted content; reading blobs straight out of a bare object store runs none of them.
+ *
+ * The clone is partial (blob:none): a fetch brings commits and trees of one level, and reading a file
+ * lazily downloads that one blob. A server that refuses the filter gets a plain shallow fetch instead.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { classifyGitFailure, gitDiagnostic, runGit } from './git.js';
+
+/** A Git operation that failed in a way the caller reports rather than throws away. */
+export class GitError extends Error {
+  /**
+   * @param {'network' | 'denied' | 'git-unavailable' | 'timeout' | 'too-large' | 'unknown'} kind
+   * @param {string} message
+   */
+  constructor(kind, message) {
+    super(message);
+    this.name = 'GitError';
+    this.kind = kind;
+  }
+}
+
+/** @param {string} path */
+async function directoryBytes(path) {
+  let total = 0;
+  /** @type {import('node:fs').Dirent[]} */
+  let entries;
+  try { entries = await readdir(path, { withFileTypes: true, recursive: true }); } catch { return 0; }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    try { total += (await stat(join(entry.parentPath ?? entry.path ?? path, entry.name))).size; } catch { /* raced with removal */ }
+  }
+  return total;
+}
+
+/** A failure of git fetch that a wipe-and-retry can repair (an interrupted earlier fetch, a moved shallow file). */
+const REPAIRABLE = /shallow|did not send all necessary objects|unable to read|index\.lock|bad object|corrupt|empty repository/i;
+/** A server answer that says the partial-clone filter is not available, which a plain shallow fetch avoids. */
+const FILTER_REFUSED = /filtering not recognized|does not support filter|filter.*(?:not supported|unsupported)|unexpected filter/i;
+/** The marker that records the promisor configuration of one cached repository. */
+const PARTIAL_MARKER = '.git-versions-partial';
+
+/**
+ * Bare repositories keyed by remote URL, with a shared size budget.
+ */
+export class RepositoryCache {
+  /**
+   * @param {{ dir: string, maxBytes?: number, timeoutMs?: number, logger?: { warn: Function } }} options
+   */
+  constructor(options) {
+    this.dir = options.dir;
+    this.config = options.config;
+    this.maxBytes = options.maxBytes ?? 512 * 1024 * 1024;
+    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.maxRepositoryBytes = Math.max(64 * 1024 * 1024, Math.floor(this.maxBytes / 4));
+    this.logger = options.logger;
+    this.applyConfig();
+    /** @type {Map<string, Promise<unknown>>} */
+    this.locks = new Map();
+    /** @type {Map<string, boolean>} */
+    this.filterSupported = new Map();
+    /** @type {boolean | undefined} */
+    this.available = undefined;
+  }
+
+  /** Re-read the live limits a saved settings form may have changed. */
+  applyConfig() {
+    const config = this.config;
+    if (config === undefined) return;
+    if (Number.isInteger(config.cacheBytes) && config.cacheBytes >= 1024 * 1024) {
+      this.maxBytes = config.cacheBytes;
+      this.maxRepositoryBytes = Math.max(64 * 1024 * 1024, Math.floor(this.maxBytes / 4));
+    }
+    if (Number.isInteger(config.timeoutMs) && config.timeoutMs >= 1000) this.timeoutMs = config.timeoutMs;
+  }
+
+  /** @param {string} url */
+  keyOf(url) {
+    return createHash('sha1').update(url).digest('hex');
+  }
+
+  /** @param {string} url */
+  dirOf(url) {
+    return join(this.dir, this.keyOf(url));
+  }
+
+  /**
+   * Run one operation with exclusive use of a repository directory, so two fetches never share an index.
+   * @template T
+   * @param {string} key
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>}
+   */
+  async exclusive(key, task) {
+    const previous = this.locks.get(key) ?? Promise.resolve();
+    let release = () => {};
+    const current = new Promise(resolve => { release = resolve; });
+    const chained = previous.then(() => current);
+    this.locks.set(key, chained);
+    await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.locks.get(key) === chained) this.locks.delete(key);
+    }
+  }
+
+  /** Confirm git runs at least once; Windows reports a missing command as an ordinary exit code. */
+  async requireGit() {
+    if (this.available !== undefined) return;
+    const result = await runGit(['--version'], { timeoutMs: this.timeoutMs });
+    if (result.missing || result.code !== 0) throw new GitError('git-unavailable', 'git is not available on PATH');
+    this.available = true;
+  }
+
+  /**
+   * Create the bare repository for one URL, or reuse and re-point the one already cached.
+   * @param {string} url
+   */
+  async ensure(url) {
+    const dir = this.dirOf(url);
+    let created = false;
+    try { await stat(join(dir, 'HEAD')); } catch {
+      created = true;
+      await rm(dir, { recursive: true, force: true });
+      await mkdir(this.dir, { recursive: true });
+      const init = await runGit(['init', '--bare', '--quiet', dir], { timeoutMs: this.timeoutMs });
+      if (init.code !== 0) throw new GitError('unknown', gitDiagnostic(init, 'git init'));
+    }
+    // The promisor configuration makes a missing blob fetchable on read; without it a blobless fetch
+    // would leave files permanently unreadable. It is written once per repository directory.
+    if (created || !existsSync(join(dir, PARTIAL_MARKER))) {
+      for (const [name, value] of [
+        ['remote.origin.url', url],
+        ['remote.origin.promisor', 'true'],
+        ['remote.origin.partialclonefilter', 'blob:none'],
+        ['extensions.partialClone', 'origin'],
+      ]) {
+        const configured = await runGit(['--git-dir', dir, 'config', name, value], { timeoutMs: this.timeoutMs });
+        if (configured.code !== 0) throw new GitError('unknown', gitDiagnostic(configured, 'git config ' + name));
+      }
+      await writeFile(join(dir, PARTIAL_MARKER), new Date().toISOString() + '\n');
+    }
+    return dir;
+  }
+
+  /** Point the promisor remote at one transport of the same repository. */
+  async setOrigin(url, dir) {
+    await runGit(['--git-dir', dir, 'config', 'remote.origin.url', url], { timeoutMs: this.timeoutMs });
+  }
+
+  /**
+   * List a remote's refs without fetching objects. https is tried first, then the SSH form of the same
+   * repository, which is what a private host that refuses https needs.
+   * @param {ReturnType<import('./spec.js').parseGitSource>} source
+   * @param {{ signal?: AbortSignal, refresh?: boolean }} [options]
+   * @returns {Promise<string>}
+   */
+  async lsRemote(source, options = {}) {
+    this.applyConfig();
+    await this.requireGit();
+    const urls = [source.url, ...source.sshUrl === undefined ? [] : [source.sshUrl]];
+    /** @type {{ kind: string, message: string } | undefined} */
+    let failure;
+    for (const url of urls) {
+      const result = await runGit(['ls-remote', '--symref', '--', url, 'refs/heads/*', 'refs/tags/*', 'HEAD'], {
+        timeoutMs: this.timeoutMs, signal: options.signal, maxBytes: 4 * 1024 * 1024,
+      });
+      if (result.code === 0) return result.stdout;
+      failure = { kind: classifyGitFailure(result.stderr + result.stdout, result), message: gitDiagnostic(result, 'git ls-remote') };
+    }
+    throw new GitError(failure?.kind ?? 'unknown', failure?.message ?? 'git ls-remote failed');
+  }
+
+  /**
+   * Fetch one ref at a bounded depth and return the commit it names.
+   * @param {ReturnType<import('./spec.js').parseGitSource>} source
+   * @param {string} ref full ref name, such as refs/tags/v1.0.0
+   * @param {{ depth?: number, signal?: AbortSignal }} [options]
+   * @returns {Promise<string>}
+   */
+  async fetchRef(source, ref, options = {}) {
+    this.applyConfig();
+    const key = this.keyOf(source.url);
+    return this.exclusive(key, async () => {
+      const dir = await this.ensure(source.url);
+      const local = 'refs/git-versions/' + createHash('sha1').update(ref).digest('hex');
+      const depth = String(options.depth ?? 1);
+      const run = async (url, filter) => {
+        const args = ['fetch', '--quiet', '--no-tags', '--depth', depth];
+        if (filter) args.push('--filter=blob:none');
+        args.push(url, '+' + ref + ':' + local);
+        return runGit(args, { cwd: dir, timeoutMs: Math.max(this.timeoutMs, 15000), signal: options.signal, maxBytes: 1024 * 1024 });
+      };
+      const filter = this.filterSupported.get(source.url) !== false;
+      let result = await run(source.url, filter);
+      if (result.code !== 0 && filter && FILTER_REFUSED.test(result.stderr + result.stdout)) {
+        // A server without filter support is cached as such, so later fetches go straight to shallow.
+        this.filterSupported.set(source.url, false);
+        result = await run(source.url, false);
+      }
+      if (result.code !== 0 && REPAIRABLE.test(result.stderr + result.stdout)) {
+        await rm(dir, { recursive: true, force: true });
+        result = await run(source.url, this.filterSupported.get(source.url) !== false);
+      }
+      if (result.code !== 0 && source.sshUrl !== undefined) {
+        await this.setOrigin(source.sshUrl, dir);
+        result = await run(source.sshUrl, this.filterSupported.get(source.url) !== false);
+      }
+      if (result.code !== 0) throw new GitError(classifyGitFailure(result.stderr + result.stdout, result), gitDiagnostic(result, 'git fetch ' + ref));
+      const resolved = await runGit(['rev-parse', local + '^{commit}'], { cwd: dir, timeoutMs: this.timeoutMs });
+      const commit = resolved.stdout.trim();
+      if (resolved.code !== 0 || !/^[0-9a-f]{40}$/.test(commit)) throw new GitError('unknown', 'git could not resolve ' + ref);
+      await this.touch(dir);
+      const bytes = await directoryBytes(dir);
+      if (bytes > this.maxRepositoryBytes) {
+        await rm(dir, { recursive: true, force: true });
+        throw new GitError('too-large', 'the repository exceeds ' + String(this.maxRepositoryBytes) + ' bytes at depth ' + depth);
+      }
+      await this.enforceBudget();
+      return commit;
+    });
+  }
+
+  /**
+   * Make one commit reachable when only its id is known, as an annotated tag's peeled line gives.
+   * @param {ReturnType<import('./spec.js').parseGitSource>} source
+   * @param {string} commit
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<boolean>}
+   */
+  async fetchCommit(source, commit, options = {}) {
+    this.applyConfig();
+    const key = this.keyOf(source.url);
+    return this.exclusive(key, async () => {
+      const dir = await this.ensure(source.url);
+      const filter = this.filterSupported.get(source.url) !== false ? ['--filter=blob:none'] : [];
+      let result = await runGit(['fetch', '--quiet', '--no-tags', '--depth', '1', ...filter, source.url, commit], {
+        cwd: dir, timeoutMs: Math.max(this.timeoutMs, 15000), signal: options.signal, maxBytes: 512 * 1024,
+      });
+      if (result.code === 0) { await this.touch(dir); return true; }
+      if (source.sshUrl !== undefined) {
+        await this.setOrigin(source.sshUrl, dir);
+        result = await runGit(['fetch', '--quiet', '--no-tags', '--depth', '1', source.sshUrl, commit], {
+          cwd: dir, timeoutMs: Math.max(this.timeoutMs, 15000), signal: options.signal, maxBytes: 512 * 1024,
+        });
+        if (result.code === 0) { await this.touch(dir); return true; }
+      }
+      return false;
+    });
+  }
+
+  /**
+   * Read one file out of a commit without a working tree; a missing blob is fetched lazily from the
+   * promisor remote, which is why the origin URL is kept current.
+   * @param {ReturnType<import('./spec.js').parseGitSource>} source
+   * @param {string} commit
+   * @param {string} path slash-separated path inside the repository
+   * @param {{ signal?: AbortSignal, maxBytes?: number }} [options]
+   * @returns {Promise<{ text: string, truncated: boolean }>}
+   */
+  async readFile(source, commit, path, options = {}) {
+    this.applyConfig();
+    const dir = this.dirOf(source.url);
+    const maxBytes = options.maxBytes ?? 1024 * 1024;
+    const result = await runGit(['show', commit + ':' + path], { cwd: dir, timeoutMs: Math.max(this.timeoutMs, 15000), signal: options.signal, maxBytes });
+    if (result.code !== 0) {
+      const text = result.stderr + result.stdout;
+      if (/could not fetch|unable to fetch|remote|packfile/i.test(text)) {
+        throw new GitError(classifyGitFailure(text, result), gitDiagnostic(result, 'git show ' + path));
+      }
+      throw new GitError('unknown', gitDiagnostic(result, 'git show ' + path));
+    }
+    if (result.overflowed) throw new GitError('too-large', path + ' exceeds ' + String(maxBytes) + ' bytes');
+    return { text: result.stdout, truncated: false };
+  }
+
+  /**
+   * The committer date of one commit, as milliseconds since the epoch.
+   * @param {ReturnType<import('./spec.js').parseGitSource>} source
+   * @param {string} commit
+   * @returns {Promise<number | undefined>}
+   */
+  async commitDate(source, commit) {
+    this.applyConfig();
+    const dir = this.dirOf(source.url);
+    const result = await runGit(['log', '-1', '--format=%cI', commit], { cwd: dir, timeoutMs: this.timeoutMs });
+    if (result.code !== 0) return undefined;
+    const at = Date.parse(result.stdout.trim());
+    return Number.isFinite(at) ? at : undefined;
+  }
+
+  /**
+   * The newest commits reachable from one ref, newest first.
+   * @param {ReturnType<import('./spec.js').parseGitSource>} source
+   * @param {string} ref
+   * @param {number} limit
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<{ commit: string, date: number | undefined }[]>}
+   */
+  async recentCommits(source, ref, limit, options = {}) {
+    this.applyConfig();
+    const commit = await this.fetchRef(source, ref, { depth: limit, signal: options.signal });
+    const dir = this.dirOf(source.url);
+    const result = await runGit(['log', '-n' + String(limit), '--format=%H%x09%cI', commit], { cwd: dir, timeoutMs: this.timeoutMs });
+    if (result.code !== 0) return [{ commit, date: await this.commitDate(source, commit) }];
+    return result.stdout.split(/\r?\n/).filter(line => line.trim() !== '').flatMap((line) => {
+      const [sha, date] = line.split('\t');
+      if (sha === undefined || !/^[0-9a-f]{40}$/.test(sha)) return [];
+      const at = date === undefined ? Number.NaN : Date.parse(date);
+      return [{ commit: sha, date: Number.isFinite(at) ? at : undefined }];
+    });
+  }
+
+  /** @param {string} dir */
+  async touch(dir) {
+    const now = new Date();
+    try { await utimes(dir, now, now); } catch { /* a repository just removed by the budget */ }
+  }
+
+  /** Remove least recently used repositories until the cache fits its budget again. */
+  async enforceBudget() {
+    this.applyConfig();
+    /** @type {{ path: string, bytes: number, at: number }[]} */
+    const entries = [];
+    let entriesOnDisk;
+    try { entriesOnDisk = await readdir(this.dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entriesOnDisk) {
+      if (!entry.isDirectory()) continue;
+      const path = join(this.dir, entry.name);
+      let at = 0;
+      try { at = (await stat(path)).mtimeMs; } catch { continue; }
+      entries.push({ path, bytes: await directoryBytes(path), at });
+    }
+    let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    if (total <= this.maxBytes) return;
+    entries.sort((a, b) => a.at - b.at);
+    for (const entry of entries) {
+      if (total <= this.maxBytes * 0.8) break;
+      try { await rm(entry.path, { recursive: true, force: true }); total -= entry.bytes; } catch { /* in use */ }
+    }
+    this.logger?.warn?.('git-versions: cache trimmed to ' + String(total) + ' bytes');
+  }
+
+  /** Drop every cached repository, as a maintenance action offers. */
+  async clear() {
+    try { await rm(this.dir, { recursive: true, force: true }); } catch { /* absent */ }
+  }
+}

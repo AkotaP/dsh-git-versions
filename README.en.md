@@ -1,0 +1,46 @@
+# dsh-git-versions
+
+English | [简体中文](README.md)
+
+A DSH plugin for managing the versions of plugins installed from Git: list a repository’s versions, downgrade, re-install another commit of the same version, and roll back when a switch fails.
+
+## Features
+
+- A **Git versions** tab listing every Git-sourced bundle in the current profile with its installed version and commit, and the versions its repository offers (semantic tags, or branch commits collapsed by manifest version).
+- A bundle detail section, shown only for a bundle that came from Git.
+- Switching with an explicit confirmation, a downtime notice, a compatibility risk checkbox, per-item build-script approval, and automatic rollback on failure.
+- A read-only agent tool, `git_plugin_versions`.
+
+Full reference: [docs/DETAIL.en.md](docs/DETAIL.en.md).
+
+## Install
+
+Repository: [github.com/AkotaP/dsh-git-versions](https://github.com/AkotaP/dsh-git-versions). The package is a standard DSH bundle (`dsh.bundle.patch` + `dsh.client`); install it from the repository in any of these ways:
+
+1. **Settings → Plugins → Add plugin**, paste `git+https://github.com/AkotaP/dsh-git-versions` (the shorthand `github:AkotaP/dsh-git-versions` works too).
+2. With the plugin management tool mounted, pass the same spec as `install_bundle`'s `target`.
+3. **By hand**: put
+   `"dsh-git-versions": "git+https://github.com/AkotaP/dsh-git-versions"`
+   into the profile `dependencies`, add the name to `dsh.profile.bundles`, then run `pnpm install` in the profile directory.
+4. For local development, `"dsh-git-versions": "link:<this directory>"` still works.
+
+Pin a commit with `git+https://github.com/AkotaP/dsh-git-versions#<40-character commit>`; the plugin itself recognises and manages that pinned form.
+
+`engines.dsh` requires `>=0.2.3-alpha.2`.
+
+## Configuration
+
+The package page of `dsh-git-versions` (Settings → Plugins → Installed) carries the form; a save applies immediately. Keys and defaults are in [docs/DETAIL.en.md](docs/DETAIL.en.md#configuration). The row's `config` in the profile `cordis.patch.yml` overrides the same keys.
+
+## Development
+
+```bash
+node tools/build-client.mjs        # builds client.js from src/client.js
+node --test --test-isolation=none "test/**/*.test.js"
+```
+
+Read-only health route on the Host half: `GET /git-versions/health` (loopback only).
+
+## License
+
+MIT
