@@ -297,9 +297,9 @@ export class VersionResolver {
    * @param {string | undefined} hint
    * @param {string | null | undefined} installedCommit
    */
-  cacheKey(source, prerelease, hint, installedCommit) {
+  cacheKey(source, prerelease, hint, installedCommit, requested) {
     return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable',
-      source.ref ?? '', hint ?? '', installedCommit ?? ''].join('#');
+      source.ref ?? '', hint ?? '', installedCommit ?? '', requested ?? ''].join('#');
   }
 
   /** Drop every cached list, memory and disk, so an explicit refresh really goes to the remote. */
@@ -318,31 +318,39 @@ export class VersionResolver {
     return {
       name: '', url: source.url, subdir: source.subdir ?? null,
       fetchedAt: Date.now(), hasTags: false, defaultBranch: null, branches: [],
+      heads: [], requestedBranch: null,
       installedVersion: options.installedVersion ?? null, installedCommit: options.installedCommit ?? null,
       versions: [], omitted: 0, failure: null,
     };
   }
 
   /**
-   * The branches one listing walks: the branch the saved spec installed from, the branch a switch
-   * last came from, any branch whose tip is the installed commit, and the remote's default branch.
+   * The branches one listing walks. An explicit request wins and is the only branch read, which is
+   * what makes a branch reachable again after a switch pinned the spec; otherwise the plan is the
+   * branch the saved spec installed from, the branch a switch last came from, any branch whose tip
+   * is the installed commit, and the remote's default branch.
    * @param {any} source
    * @param {ReturnType<typeof parseLsRemote>} refs
    * @param {string | null | undefined} installedCommit
-   * @returns {Promise<{ defaultBranch: string, names: string[] }>}
+   * @param {string | undefined} hint
+   * @param {string | undefined} requested
+   * @returns {{ defaultBranch: string, names: string[] }}
    */
-  async branchPlan(source, refs, installedCommit) {
+  branchPlan(source, refs, installedCommit, hint, requested) {
     const defaultBranch = refs.symref ?? 'main';
     const heads = new Map(refs.branches.map(branch => [branch.name, branch.sha]));
     /** @type {string[]} */
     const names = [];
+    if (typeof requested === 'string' && requested !== '' && heads.has(requested)) {
+      return { defaultBranch, names: [requested] };
+    }
     const add = name => {
       if (typeof name !== 'string' || name === '' || !heads.has(name) || names.includes(name)) return;
       if (names.length >= MAX_BRANCHES) return;
       names.push(name);
     };
     add(source?.ref);
-    add(await this.repository.branchHint?.(source));
+    add(hint);
     if (typeof installedCommit === 'string' && installedCommit !== '') {
       for (const branch of refs.branches) if (branch.sha === installedCommit) add(branch.name);
     }
@@ -386,8 +394,9 @@ export class VersionResolver {
   async list(source, options = {}) {
     this.applyConfig();
     const prerelease = options.includePrerelease === true || this.includePrerelease;
+    const requested = typeof options.branch === 'string' && options.branch !== '' ? options.branch : undefined;
     const hint = await this.repository.branchHint?.(source);
-    const key = this.cacheKey(source, prerelease, hint, options.installedCommit);
+    const key = this.cacheKey(source, prerelease, hint, options.installedCommit, requested);
     const cached = this.cache.get(key);
     if (cached !== undefined && options.refresh !== true && Date.now() - cached.at < this.indexTtlMs) {
       return this.markInstalled(cached.list, options);
@@ -412,10 +421,14 @@ export class VersionResolver {
       if (fallback !== undefined) return this.markInstalled({ ...fallback.list, failure, fetchedAt: Date.now() }, options);
       return { ...this.emptyList(source, options), failure };
     }
-    const plan = await this.branchPlan(source, refs, options.installedCommit);
+    const plan = this.branchPlan(source, refs, options.installedCommit, hint, requested);
+    const heads = refs.branches.map(branch => branch.name)
+      .sort((left, right) => left === plan.defaultBranch ? -1 : right === plan.defaultBranch ? 1 : left.localeCompare(right));
+    const explicit = requested !== undefined && plan.names.length === 1 && plan.names[0] === requested;
     const base = {
       ...this.emptyList(source, options),
       fetchedAt: Date.now(), defaultBranch: plan.defaultBranch, branches: plan.names,
+      heads, requestedBranch: explicit ? requested : null,
     };
     const tagCandidates = refs.tags
       .map(tag => ({ ...tag, semver: isSemverTag(tag.name) }))
@@ -433,11 +446,19 @@ export class VersionResolver {
     // A release tag is what a tag-carrying repository lists, and its default branch would only
     // repeat points already covered, so that branch is walked only for a repository without
     // releases. A branch the spec names, or the one a switch came from, is always worth reading.
-    const walk = base.hasTags ? plan.names.filter(name => name !== plan.defaultBranch) : plan.names;
+    const walk = explicit || !base.hasTags ? plan.names : plan.names.filter(name => name !== plan.defaultBranch);
+    /** @type {{ kind: string, message: string } | null} */
+    let branchFailure = null;
     for (const branch of walk) {
-      for (const row of await this.verifyBranch(source, branch, options)) {
-        if (versions.some(version => version.commit === row.commit)) continue;
-        versions.push(row);
+      try {
+        for (const row of await this.verifyBranch(source, branch, options)) {
+          if (versions.some(version => version.commit === row.commit)) continue;
+          versions.push(row);
+        }
+      } catch (error) {
+        branchFailure ??= error instanceof GitError
+          ? { kind: error.kind, message: error.message }
+          : { kind: 'unknown', message: error instanceof Error ? error.message : String(error) };
       }
     }
     if (versions.length > this.maxVersions) {
@@ -446,6 +467,7 @@ export class VersionResolver {
     }
     base.omitted = omitted;
     base.versions = versions;
+    if (base.failure === null && branchFailure !== null) base.failure = branchFailure;
     const at = Date.now();
     this.cache.set(key, { at, list: base });
     await this.repository.writeListCache?.(key, { at, list: base });
@@ -495,13 +517,9 @@ export class VersionResolver {
    */
   async verifyBranch(source, branch, options) {
     const limit = Math.min(this.maxVersions, 50);
-    let commits;
-    try {
-      commits = await this.repository.recentCommits(source, `refs/heads/${branch}`, limit, options);
-    } catch (error) {
-      this.logger?.warn?.(`git-versions: no branch to walk: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
-    }
+    // A branch that cannot be read is the caller's failure to report, not an empty branch: the
+    // page must not say "no versions" when the read itself failed.
+    const commits = await this.repository.recentCommits(source, `refs/heads/${branch}`, limit, options);
     /** @type {any[]} */
     const rows = [];
     for (const entry of commits) {

@@ -78,7 +78,7 @@
 
 无令牌也可读，仅限回环。返回 `{ "loaded": true, "profile": string | null, "dshVersion": string | null, "rows": number, "config": { "service": boolean, "found": boolean, "revision": number | null } }`，用于确认宿主半已加载、settings 是否已把本插件的行投影成可编辑表单。不泄漏包名、版本内容或配置值。
 
-### 3.4 `GET /git-versions/versions?name=<pkg>[&refresh=1][&includePrerelease=1]`
+### 3.4 `GET /git-versions/versions?name=<pkg>[&refresh=1][&includePrerelease=1][&branch=<分支>]`
 
 返回 `VersionList`：
 
@@ -91,6 +91,8 @@
   "hasTags": true,
   "defaultBranch": "main",
   "branches": ["main"],
+  "heads": ["main", "playground"],
+  "requestedBranch": null,
   "installedVersion": "0.9.1",
   "installedCommit": "5841b1987c3967998818764c9d4238add5f3aa7c",
   "versions": [GitVersion],
@@ -120,6 +122,8 @@
 - `channel`：`stable` | `prerelease` | `branch`。默认只返回 `stable`；`includePrerelease=1` 时连同 `prerelease`。`branch` 是分支提交：仓库没有 semver 标签时是退化结果；此外保存的规格点名了分支（如 `#playground`）、切换记住过该分支、或已装 commit 正好是某分支尖端时，也会返回对应分支的行。
 - `ref` 只给 tag 名，分支行该字段为 undefined；分支行的分支名在 `branch`，tag 行的 `branch` 为 null。
 - `defaultBranch` 是远端的默认分支；`branches` 是这次实际读的分支（按优先级排列，最多 4 条，最后一条总是默认分支）。
+- `heads` 是远端全部分支名（默认分支在前），界面据此画分支选择器；`requestedBranch` 是 `branch` 参数真的生效时的分支名，否则为 `null`。
+- 带 `branch=<分支>` 时只读这一条分支（不存在则退回自动计划）：切换把规格钉死成 commit 之后，界面靠它读回别的分支。
 - `compatible` 为 `false` 时允许切换，但必须带 `acceptRisk: true`。`unknown: true` 表示本机无法判定（例如清单读不出），UI 按“未知”显示，不当作不兼容。
 - `omitted` 是因 `maxVersions` 截断而未列出的数量。
 - `failure` 为 `{ "kind": "network" | "denied" | "git-unavailable" | "timeout" | "too-large" | "unknown", "message": string }` 或 `null`；非空时 `versions` 仍可能是部分结果。
@@ -272,7 +276,7 @@ class SwitchExecutor {
 - 槽位 2：`{ name: "plugins.detail.section", id: "git-versions-detail", order: 60, locale: "dsh-git-versions" }`；subject 不是 Git 来源包时返回 `null`。
 - 样式：模块作用域建一个 `style[data-plugin-css="dsh-git-versions/ui.css"]`，类名一律 `gitv-` 前缀，只用 `--dsw-alias-*` 与 `--dsw-radius-*` 主题变量，不 import `@deepseek-ai/dsh-client-ui-primitives`。
 - 文案：`ctx.locale.register("dsh-git-versions", { zh: {...}, en: {...} })` 后 `ctx.locale.bind("dsh-git-versions")`；字典键即本文件的语义键。
-- 自更新提示：切换 `self` 那一条时，客户端在 React 之外往 `<body>` 挂一个 `#dsh-gitv-self-update` 节点（自带 `<style>`，不随插件卸载移除）；下一次激活的 `apply` 删除它。请求若没有真正卸载插件（无变化或 `restart-required`），由发起页自己删除。
+- 自更新提示：切换 `self` 那一条时，客户端在 React 之外往 `<body>` 挂一个 `#dsh-gitv-self-update` 遮罩对话框（与确认弹窗同款：`bg-mask-1` 遮罩 + `bg-layer-3` 卡片 + 标题/步骤/说明；自带 `<style>`，不随插件卸载移除）；下一次激活的 `apply` 删除它。请求若没有真正卸载插件（无变化或 `restart-required`），由发起页自己删除。
 
 ## 6. 配置项（`cordis.patch.yml` 的 `config`）
 

@@ -159,9 +159,11 @@ export function installWebControl(webServer, deps) {
         const row = await deps.findRow(name);
         if (row === undefined) { sendJson(res, 404, { error: name + ' is not an installed Git bundle' }); return; }
         if (row.git === undefined) { sendJson(res, 409, { error: name + ' does not come from Git' }); return; }
+        const branch = url.searchParams.get('branch');
         const list = await deps.versions.list(row.git, {
           refresh: url.searchParams.get('refresh') === '1',
           includePrerelease: url.searchParams.get('includePrerelease') === '1',
+          ...branch === null || branch === '' ? {} : { branch },
           installedVersion: row.version,
           installedCommit: row.installedCommit,
         });

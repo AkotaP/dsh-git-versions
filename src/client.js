@@ -48,8 +48,12 @@ const DICT = {
   'cache.clearConfirm': ['确认清理', 'Clear cache'],
   'cache.cleared': ['缓存已清理', 'Cache cleared'],
   'cache.opened': ['已在文件管理器中打开缓存目录', 'Opened the cache folder in the file manager'],
+  'branch.label': ['分支', 'Branch'],
+  'branch.auto': ['自动跟随', 'Follow automatically'],
+  'branch.default': ['{name}（默认）', '{name} (default)'],
+  'aria.branchOf': ['选择 {name} 要读取的分支', 'Choose the branch to read for {name}'],
   'cache.error': ['缓存操作失败：{reason}', 'Cache operation failed: {reason}'],
-  'self.confirm': ['这是本插件自己。切换时它的界面会短暂卸载，进度显示在右下角，安装完成后自动恢复。', 'This is the plugin itself: its UI unmounts during the switch, a progress note stays in the corner, and the page returns once the install finishes.'],
+  'self.confirm': ['这是本插件自己。切换时它的界面会短暂卸载，进度会显示成和这个弹窗一样的提示，安装完成后自动恢复。', 'This is the plugin itself: its UI unmounts during the switch, a progress dialog like this one stays up, and the page returns once the install finishes.'],
   'self.title': ['正在更新 Git 插件版本', 'Updating the Git plugin versions'],
   'self.body': ['正在切换到 {version}，完成后界面会自动恢复。请不要关闭这个页面。', 'Switching to {version}. The page comes back when the install finishes; keep it open.'],
   'installed': ['已装 {version}', 'installed {version}'],
@@ -459,6 +463,11 @@ const CSS = `
 .gitv-panel-body .gitv-version-list{margin-top:0;border-top:0}
 .gitv-panel-body .gitv-vrow{padding:12px 0}
 .gitv-panel-body .gitv-note{margin:12px 0}
+/* The version list's branch switcher: the branch read, or automatic following. */
+.gitv-branchbar{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;line-height:18px}
+.gitv-branchbar-label{color:var(--dsw-alias-label-secondary)}
+.gitv-select{height:26px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
+.gitv-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .gitv-scrim{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1)}
 .gitv-dialog{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;width:min(520px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:16px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-3);border:.5px solid var(--dsw-alias-border-l2);box-shadow:0 16px 40px var(--dsw-alias-bg-mask-1)}
 .gitv-dialog h2{margin:0;font-size:15px;line-height:22px;font-weight:500}
@@ -528,11 +537,12 @@ ensureStyle();
 const SELF_OVERLAY_ID = 'dsh-gitv-self-update';
 const SELF_OVERLAY_STYLE_ID = 'dsh-gitv-self-update-css';
 const SELF_OVERLAY_CSS = [
-  '#dsh-gitv-self-update{position:fixed;right:16px;bottom:16px;z-index:90;display:flex;align-items:flex-start;gap:10px;max-width:min(360px,calc(100vw - 32px));padding:12px 14px;border-radius:10px;border:.5px solid var(--dsw-alias-border-l3,#555);background:var(--dsw-alias-bg-layer-3,#222);color:var(--dsw-alias-label-primary,#eee);font:13px/20px system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28)}',
-  '#dsh-gitv-self-update .dsh-gitv-self-dot{width:12px;height:12px;margin-top:4px;flex:none;border:2px solid rgba(127,127,127,.45);border-top-color:var(--dsw-alias-brand-primary,#4c8dff);border-radius:50%;animation:dsh-gitv-self-spin .8s linear infinite}',
-  '#dsh-gitv-self-update .dsh-gitv-self-text{display:flex;flex-direction:column;gap:2px;min-width:0}',
-  '#dsh-gitv-self-update strong{font-weight:500}',
-  '#dsh-gitv-self-update [data-gitv-self-body]{color:var(--dsw-alias-label-secondary,#bbb);overflow-wrap:anywhere}',
+  '#dsh-gitv-self-update{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1)}',
+  '#dsh-gitv-self-update .dsh-gitv-self-dialog{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;width:min(420px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:16px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-3);border:.5px solid var(--dsw-alias-border-l2);box-shadow:0 16px 40px var(--dsw-alias-bg-mask-1);color:var(--dsw-alias-label-primary);font:13px/20px system-ui,-apple-system,"Segoe UI",sans-serif}',
+  '#dsh-gitv-self-update h2{margin:0;font-size:15px;line-height:22px;font-weight:500}',
+  '#dsh-gitv-self-update p{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+  '#dsh-gitv-self-update .dsh-gitv-self-live{display:flex;align-items:center;gap:8px}',
+  '#dsh-gitv-self-update .dsh-gitv-self-dot{display:inline-block;width:12px;height:12px;flex:none;border:2px solid var(--dsw-alias-border-l3);border-top-color:var(--dsw-alias-state-business-primary);border-radius:50%;animation:dsh-gitv-self-spin .7s linear infinite}',
   '@keyframes dsh-gitv-self-spin{to{transform:rotate(360deg)}}',
   '@media(prefers-reduced-motion:reduce){#dsh-gitv-self-update .dsh-gitv-self-dot{animation-duration:2.4s}}',
 ].join('');
@@ -546,7 +556,7 @@ function ensureSelfOverlayStyle() {
   (document.head ?? document.body).append(style);
 }
 
-/** Draw or refresh the corner note that keeps a self-update visible after the page unmounts. */
+/** Draw or refresh the dialog that keeps a self-update visible after the page unmounts. */
 function showSelfUpdateOverlay(tr, version) {
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
   if (document.body === null || document.body === undefined) return;
@@ -555,23 +565,34 @@ function showSelfUpdateOverlay(tr, version) {
   if (card === null) {
     card = document.createElement('div');
     card.id = SELF_OVERLAY_ID;
-    card.setAttribute('role', 'status');
-    card.setAttribute('aria-live', 'polite');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-labelledby', SELF_OVERLAY_ID + '-title');
+    const dialog = document.createElement('div');
+    dialog.className = 'dsh-gitv-self-dialog';
+    const title = document.createElement('h2');
+    title.id = SELF_OVERLAY_ID + '-title';
+    title.setAttribute('data-gitv-self-title', '');
+    const live = document.createElement('p');
+    live.className = 'dsh-gitv-self-live';
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
     const dot = document.createElement('span');
     dot.className = 'dsh-gitv-self-dot';
     dot.setAttribute('aria-hidden', 'true');
-    const text = document.createElement('span');
-    text.className = 'dsh-gitv-self-text';
-    const title = document.createElement('strong');
-    title.setAttribute('data-gitv-self-title', '');
-    const body = document.createElement('span');
+    const step = document.createElement('span');
+    step.setAttribute('data-gitv-self-step', '');
+    live.append(dot, step);
+    const body = document.createElement('p');
     body.setAttribute('data-gitv-self-body', '');
-    text.append(title, body);
-    card.append(dot, text);
+    dialog.append(title, live, body);
+    card.append(dialog);
     document.body.append(card);
   }
   const title = card.querySelector('[data-gitv-self-title]');
   if (title !== null) title.textContent = tr('self.title');
+  const step = card.querySelector('[data-gitv-self-step]');
+  if (step !== null) step.textContent = tr('dialog.step.installing');
   const body = card.querySelector('[data-gitv-self-body]');
   if (body !== null) body.textContent = tr('self.body', { version });
 }
@@ -702,19 +723,23 @@ async function loadOverview(options) {
 }
 async function loadVersions(name, options) {
   const refresh = options !== undefined && options.refresh === true;
+  const branch = typeof options?.branch === 'string' && options.branch !== '' ? options.branch : undefined;
   const previous = store.rows.get(name);
-  if (!refresh && previous !== undefined && previous.phase === 'done') return previous.list;
-  if (!refresh && previous !== undefined && previous.phase === 'loading') return undefined;
-  store.rows.set(name, { phase: 'loading', list: previous?.list, error: undefined, checkedAt: previous?.checkedAt });
+  // A different branch is a different list: only the same branch counts as already loaded.
+  if (!refresh && previous !== undefined && previous.phase === 'done' && previous.branch === branch) return previous.list;
+  if (!refresh && previous !== undefined && previous.phase === 'loading' && previous.branch === branch) return undefined;
+  store.rows.set(name, { phase: 'loading', list: previous?.list, error: undefined, checkedAt: previous?.checkedAt, branch });
   notify();
   try {
-    const query = '?name=' + encodeURIComponent(name) + (refresh ? '&refresh=1' : '');
+    const query = '?name=' + encodeURIComponent(name)
+      + (refresh ? '&refresh=1' : '')
+      + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch));
     const list = await request('/versions' + query);
-    store.rows.set(name, { phase: 'done', list, error: undefined, checkedAt: Date.now() });
+    store.rows.set(name, { phase: 'done', list, error: undefined, checkedAt: Date.now(), branch });
     notify();
     return list;
   } catch (error) {
-    store.rows.set(name, { phase: 'error', list: previous?.list, error, checkedAt: Date.now() });
+    store.rows.set(name, { phase: 'error', list: previous?.list, error, checkedAt: Date.now(), branch });
     notify();
     return undefined;
   }
@@ -855,18 +880,39 @@ const noteOf = (text, tone) => h('p', { className: 'gitv-note', ...(tone === und
  */
 function VersionList(props) {
   const { row, entry, t: tr, onSwitch } = props;
-  if (entry === undefined || entry.phase === 'loading') {
-    return h('p', { className: 'gitv-note gitv-live', 'aria-live': 'polite' }, [spinnerOf(), ' ', tr('list.loading')]);
-  }
+  const loadingNote = h('p', { key: 'loading', className: 'gitv-note gitv-live', 'aria-live': 'polite' }, [spinnerOf(), ' ', tr('list.loading')]);
+  if (entry === undefined) return loadingNote;
   if (entry.phase === 'error') {
     return h('div', { className: 'gitv-note', 'data-tone': 'error', role: 'status' }, [
       tr('list.error', { reason: asText(entry.error?.message ?? entry.error) }), ' ', 
-      buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true }); } }, tr('action.retry')),
+      buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true, branch: entry.branch }); } }, tr('action.retry')),
     ]);
   }
   const list = entry.list;
+  if (list === undefined) return loadingNote;
+  const loading = entry.phase === 'loading';
   const versions = sortVersions(list?.versions);
   const children = [];
+  // The branch switcher a git GUI offers: reading one branch explicitly is the way back to a
+  // branch the automatic plan stopped following after a switch pinned the spec to a commit.
+  const heads = Array.isArray(list?.heads) ? list.heads : [];
+  if (heads.length > 1) {
+    const selected = typeof list?.requestedBranch === 'string' ? list.requestedBranch : '';
+    children.push(h('div', { key: 'branches', className: 'gitv-branchbar' }, [
+      h('span', { key: 'label', className: 'gitv-branchbar-label' }, tr('branch.label')),
+      h('select', {
+        key: 'select',
+        className: 'gitv-select',
+        value: selected,
+        'aria-label': tr('aria.branchOf', { name: row.name }),
+        onChange: event => { void loadVersions(row.name, { branch: event.target.value }); },
+      }, [
+        h('option', { key: 'auto', value: '' }, tr('branch.auto')),
+        ...heads.map(name => h('option', { key: name, value: name }, name === list.defaultBranch ? tr('branch.default', { name }) : name)),
+      ]),
+    ]));
+  }
+  if (loading) children.push(loadingNote);
   if (list?.failure !== null && list?.failure !== undefined) {
     children.push(noteOf(tr(versions.length > 0 ? 'list.partial' : 'list.error', { reason: failureText(list.failure, tr) }), 'error'));
   }

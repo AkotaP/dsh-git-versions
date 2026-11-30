@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { mkdir, writeFile } from 'node:fs/promises';
 
-import { RepositoryCache } from '../src/repository.js';
+import { GitError, RepositoryCache } from '../src/repository.js';
 import { VersionResolver } from '../src/versions.js';
 import {
   assertGitAvailable, cleanupFixtures, makeFixtures, sourceOf,
@@ -277,6 +277,22 @@ test('版本列表落盘：同一个缓存目录里的新解析器不重新读�
   assert.equal(secondCalls, 1, '清理之后必须重新读远端');
 });
 
+test('分支读取失败会作为 failure 报出来，而不是假装没有版本', async () => {
+  const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-branch-fail'), timeoutMs: 30000 });
+  const original = repository.recentCommits.bind(repository);
+  repository.recentCommits = async (source, ref, limit, options) => {
+    if (ref === 'refs/heads/main') throw new GitError('network', 'simulated branch failure');
+    return original(source, ref, limit, options);
+  };
+  const resolver = new VersionResolver({
+    repository, runtimeVersion: RUNTIME, config: { timeoutMs: 30000 },
+  });
+  const list = await resolver.list(sourceOf(state.fixture.repos.noTags));
+  assert.equal(list.failure?.kind, 'network');
+  assert.match(list.failure.message, /simulated branch failure/);
+  assert.deepEqual(list.versions, []);
+});
+
 test('verifyManifests: false 时不读 package.json，版本退回 tag 名', async () => {
   const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-no-verify'), timeoutMs: 30000 });
   const resolver = new VersionResolver({
@@ -330,6 +346,27 @@ test('同一版本有多个提交时，列表指向实际装着的那个 commit'
 
   const plain = await state.resolver.list(sourceOf(repo, { ref: 'playground' }));
   assert.equal(plain.versions.find(candidate => candidate.version === shared.version).commit, shared.newer, '没有已装事实时保留较新的提交');
+});
+
+test('显式分支：切到 main 之后仍能读回 playground', async () => {
+  const repo = state.fixture.repos.sideBranch;
+  const source = sourceOf(repo);
+  // 模拟切换把自己钉在 main：规格里没有 ref，记住的分支是 main。
+  await state.resolver.rememberBranch(source, 'main');
+  const auto = await state.resolver.list(source);
+  assert.deepEqual(auto.branches, ['main']);
+  assert.equal(auto.requestedBranch, null);
+
+  const named = await state.resolver.list(source, { branch: 'playground' });
+  assert.deepEqual(named.branches, ['playground'], '显式分支只读这一条');
+  assert.equal(named.requestedBranch, 'playground');
+  assert.deepEqual(named.heads, ['main', 'playground'], '默认分支排在最前，界面据此列出全部选择');
+  assert.ok(named.versions.every(row => row.channel === 'branch' && row.branch === 'playground'));
+  assert.ok(named.versions.some(row => row.version === '1.2.1-playground.2'));
+
+  const missing = await state.resolver.list(source, { branch: 'no-such-branch' });
+  assert.deepEqual(missing.branches, ['main'], '不存在的分支退回自动计划');
+  assert.equal(missing.requestedBranch, null);
 });
 
 test('切换记住的分支提示让钉死后的下一次列表仍跟着那条分支', async () => {

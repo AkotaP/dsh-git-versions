@@ -331,6 +331,7 @@ export function apply(ctx, rawConfig) {
         name: { type: 'string', description: 'Only this bundle name, as the Plugins page lists it' },
         refresh: { type: 'boolean', description: 'Ignore the short-lived remote cache and read the repository again' },
         includePrerelease: { type: 'boolean', description: 'Also list pre-release tags' },
+        branch: { type: 'string', description: 'Read this branch instead of the auto-detected ones' },
       },
       output: {
         schema: { type: 'object' },
@@ -344,6 +345,7 @@ export function apply(ctx, rawConfig) {
           const list = await versions.list(row.__source, {
             refresh: args?.refresh === true,
             includePrerelease: args?.includePrerelease === true,
+            ...typeof args?.branch === 'string' && args.branch !== '' ? { branch: args.branch } : {},
             installedVersion: row.version,
             installedCommit: row.installedCommit,
           });
