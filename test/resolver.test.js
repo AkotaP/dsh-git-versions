@@ -293,6 +293,27 @@ test('分支读取失败会作为 failure 报出来，而不是假装没有版�
   assert.deepEqual(list.versions, []);
 });
 
+test('显式分支的列表按分支缓存，换已装 commit 不重读', async () => {
+  const dir = path.join(state.fixture.root, 'cache-branch-key');
+  const repository = new RepositoryCache({ dir, timeoutMs: 30000 });
+  let calls = 0;
+  const probe = repository.lsRemote.bind(repository);
+  repository.lsRemote = async (...args) => { calls += 1; return probe(...args); };
+  const resolver = new VersionResolver({
+    repository, runtimeVersion: RUNTIME, config: { timeoutMs: 30000, indexTtlMs: 600000 },
+  });
+  const source = sourceOf(state.fixture.repos.sideBranch);
+  const first = await resolver.list(source, { branch: 'playground' });
+  assert.equal(calls, 1);
+  const again = await resolver.list(source, { branch: 'playground', installedCommit: 'a'.repeat(40) });
+  assert.equal(calls, 1, '同一分支换已装 commit 不应重新读远端');
+  assert.deepEqual(again.versions.map(row => row.commit), first.versions.map(row => row.commit));
+  // 换分支读的是另一条（ls-remote 的 refs 仍可复用，所以只断言内容）
+  const main = await resolver.list(source, { branch: 'main' });
+  assert.ok(main.versions.every(row => row.branch === 'main'));
+  assert.equal(main.versions.some(row => row.version === '1.2.1-playground.2'), false, '别的分支独有的版本不该出现');
+});
+
 test('cached 返回上一次的列表（可跨进程），供页面先画出来', async () => {
   const dir = path.join(state.fixture.root, 'cache-stale');
   const source = sourceOf(state.fixture.repos.releases);

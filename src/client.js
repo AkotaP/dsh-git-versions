@@ -795,7 +795,9 @@ async function afterSwitch(name, target) {
     store.current.set(name, { version: target.version, commit: target.commit });
   }
   notify();
-  await Promise.all([loadVersions(name, { refresh: true }), loadOverview({ refresh: true })]);
+  // The list on screen is the branch the switch came from, and its rows did not change; re-reading
+  // it would only cost another remote fetch for the same answer. Only the profile row is refreshed.
+  await loadOverview({ refresh: true });
 }
 
 /**

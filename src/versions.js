@@ -298,8 +298,13 @@ export class VersionResolver {
    * @param {string | null | undefined} installedCommit
    */
   cacheKey(source, prerelease, hint, installedCommit, requested) {
+    // An explicit branch is read on its own: the remembered branch and the installed commit only
+    // shape the automatic plan, so they must not invalidate that branch's cached list.
+    if (typeof requested === 'string' && requested !== '') {
+      return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable', 'branch:' + requested].join('#');
+    }
     return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable',
-      source.ref ?? '', hint ?? '', installedCommit ?? '', requested ?? ''].join('#');
+      source.ref ?? '', hint ?? '', installedCommit ?? ''].join('#');
   }
 
   /** Drop every cached list, memory and disk, so an explicit refresh really goes to the remote. */
