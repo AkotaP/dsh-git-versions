@@ -101,6 +101,22 @@ function liveConfig(config) {
 }
 
 /**
+ * The dependencies the profile manifest declares right now. A bundle the manager still lists is
+ * only trusted while its name is here: an uninstall whose manifest write has not landed yet would
+ * otherwise leave a switchable row for a package that is gone. `undefined` means the manifest could
+ * not be read, in which case the manager's own verdict is used unchanged.
+ * @param {string} profileDir
+ * @returns {Record<string, unknown> | undefined}
+ */
+function declaredDependencies(profileDir) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+    const dependencies = manifest?.dependencies;
+    return dependencies !== null && typeof dependencies === 'object' ? dependencies : {};
+  } catch { return undefined; }
+}
+
+/**
  * The exact commit pnpm installed for each dependency, read from pnpm's own module manifest.
  * The value is a best-effort fact used for display and rollback; a profile written by another
  * package manager simply has no map, and the UI then shows the version without a commit.
@@ -125,6 +141,19 @@ function installedCommits(profileDir) {
     if (sha !== undefined) commits.set(dependency, sha.toLowerCase());
   }
   return commits;
+}
+
+/**
+ * This bundle's own package name. The page needs it because switching this very plugin unloads
+ * the client half mid-request, and the page keeps the progress visible outside React for exactly
+ * that one row.
+ * @returns {string | null}
+ */
+function ownPackageName() {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+    return typeof manifest.name === 'string' && manifest.name !== '' ? manifest.name : null;
+  } catch { return null; }
 }
 
 /**
@@ -153,6 +182,8 @@ export function apply(ctx, rawConfig) {
   const profileName = profileContext?.name ?? null;
   const runtimeVersion = profileContext === undefined ? undefined : runtimeVersionOf(profileContext);
   const cacheDir = config.cacheDir ?? join(home, 'cache', 'git-versions');
+  /** The one row that leaves this page behind while it switches itself. */
+  const selfName = ownPackageName();
 
   const repository = new RepositoryCache({ dir: cacheDir, config, logger });
   const versions = new VersionResolver({
@@ -166,21 +197,25 @@ export function apply(ctx, rawConfig) {
   async function overview(options = {}) {
     const pluginManager = ctx.get('pluginManager');
     if (pluginManager === undefined) {
-      return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows: [], notes: ['plugin-manager is not mounted'] };
+      return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows: [], notes: ['plugin-manager is not mounted'], self: selfName };
     }
     if (profileDir === undefined) {
-      return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows: [], notes: ['no profile is launching this session'] };
+      return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows: [], notes: ['no profile is launching this session'], self: selfName };
     }
     let bundles;
     try { bundles = await pluginManager.listBundles(); }
     catch (error) {
       logger?.warn?.('git-versions: could not list bundles: ' + (error instanceof Error ? error.message : String(error)));
-      return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows: [], notes: ['the profile could not be read'] };
+      return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows: [], notes: ['the profile could not be read'], self: selfName };
     }
     const commits = installedCommits(profileDir);
+    const declared = declaredDependencies(profileDir);
     const rows = [];
     for (const bundle of bundles) {
       if (bundle?.installed !== true || bundle.availability !== 'profile') continue;
+      // Verify the install against the profile before listing it: a name the manifest no longer
+      // declares is an uninstall the manager has not dropped yet.
+      if (declared !== undefined && !Object.hasOwn(declared, bundle.name)) continue;
       const source = parseGitSource(bundle.source ?? '');
       if (source === undefined) continue;
       rows.push({
@@ -205,7 +240,7 @@ export function apply(ctx, rawConfig) {
       });
     }
     rows.sort((a, b) => a.name.localeCompare(b.name));
-    return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows, notes: [] };
+    return { dshVersion: runtimeVersion ?? null, profile: profileName, fetchedAt: Date.now(), rows, notes: [], self: selfName };
   }
 
   /** Strip the Host-only fields before anything leaves the process. */

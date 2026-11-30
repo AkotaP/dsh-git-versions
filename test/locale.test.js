@@ -66,8 +66,8 @@ test('英文与中文渲染出不同的可见文案', async () => {
   const column = index => (key, params) => fill(DICT[key] === undefined ? key : DICT[key][index], params);
   const en = column(1);
   const zh = column(0);
-  assert.equal(en('tabLabel'), 'Git versions');
-  assert.equal(zh('tabLabel'), 'Git 版本');
+  assert.equal(en('tabLabel'), 'Git plugin versions');
+  assert.equal(zh('tabLabel'), 'Git 插件版本');
   assert.match(en('head.count', { count: 2, when: 'x' }), /Git-sourced plugins/);
   assert.match(zh('head.count', { count: 2, when: 'x' }), /Git 来源插件/);
   assert.equal(en('channel.branch'), 'branch');
@@ -88,8 +88,8 @@ test('插件页展示元信息中英齐全，详情文档存在', () => {
   }
   const zh = JSON.parse(readFileSync(join(root, 'locale', 'zh.json'), 'utf8')).meta;
   const en = JSON.parse(readFileSync(join(root, 'locale', 'en.json'), 'utf8')).meta;
-  assert.equal(zh.title, 'Git 版本');
-  assert.equal(en.title, 'Git versions');
+  assert.equal(zh.title, 'Git 插件版本');
+  assert.equal(en.title, 'Git plugin versions');
   assert.notEqual(zh.description, en.description);
 });
 

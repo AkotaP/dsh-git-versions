@@ -1,5 +1,5 @@
 /**
- * Client half of dsh-git-versions: a Git versions tab in Settings → Plugins, a section on a bundle's detail page,
+ * Client half of dsh-git-versions: a Git plugin versions tab in Settings → Plugins, a section on a bundle's detail page,
  * and the switch dialog both share.
  *
  * This file is the module body of the browser bundle. tools/build-client.mjs wraps it in
@@ -19,8 +19,8 @@ const { createPortal } = require('react-dom');
  */
 const NS = 'dsh-git-versions';
 const DICT = {
-  'tabLabel': ['Git 版本', 'Git versions'],
-  'detailTitle': ['Git 版本', 'Git versions'],
+  'tabLabel': ['Git 插件版本', 'Git plugin versions'],
+  'detailTitle': ['Git 插件版本', 'Git plugin versions'],
   'head.count': ['共 {count} 个 Git 来源插件 · 上次检查 {when}', '{count} Git-sourced plugins · checked {when}'],
   'head.countNever': ['共 {count} 个 Git 来源插件', '{count} Git-sourced plugins'],
   'action.checkAll': ['全部检查', 'Check all'],
@@ -48,6 +48,9 @@ const DICT = {
   'cache.clearConfirm': ['确认清理', 'Clear cache'],
   'cache.cleared': ['缓存已清理', 'Cache cleared'],
   'cache.error': ['缓存操作失败：{reason}', 'Cache operation failed: {reason}'],
+  'self.confirm': ['这是本插件自己。切换时它的界面会短暂卸载，进度显示在右下角，安装完成后自动恢复。', 'This is the plugin itself: its UI unmounts during the switch, a progress note stays in the corner, and the page returns once the install finishes.'],
+  'self.title': ['正在更新 Git 插件版本', 'Updating the Git plugin versions'],
+  'self.body': ['正在切换到 {version}，完成后界面会自动恢复。请不要关闭这个页面。', 'Switching to {version}. The page comes back when the install finishes; keep it open.'],
   'installed': ['已装 {version}', 'installed {version}'],
   'current': ['当前', 'current'],
   'source.branch': ['分支 {ref}', 'branch {ref}'],
@@ -516,6 +519,72 @@ function ensureStyle() {
 ensureStyle();
 
 /**
+ * The self-update notice lives outside React on purpose: switching this very bundle removes its
+ * package, so the client half that drew the page unloads while the Host finishes the install. A
+ * plain node on <body>, carrying its own styles, outlives the module; the next activation removes
+ * it again, so it can never outlive one update.
+ */
+const SELF_OVERLAY_ID = 'dsh-gitv-self-update';
+const SELF_OVERLAY_STYLE_ID = 'dsh-gitv-self-update-css';
+const SELF_OVERLAY_CSS = [
+  '#dsh-gitv-self-update{position:fixed;right:16px;bottom:16px;z-index:90;display:flex;align-items:flex-start;gap:10px;max-width:min(360px,calc(100vw - 32px));padding:12px 14px;border-radius:10px;border:.5px solid var(--dsw-alias-border-l3,#555);background:var(--dsw-alias-bg-layer-3,#222);color:var(--dsw-alias-label-primary,#eee);font:13px/20px system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28)}',
+  '#dsh-gitv-self-update .dsh-gitv-self-dot{width:12px;height:12px;margin-top:4px;flex:none;border:2px solid rgba(127,127,127,.45);border-top-color:var(--dsw-alias-brand-primary,#4c8dff);border-radius:50%;animation:dsh-gitv-self-spin .8s linear infinite}',
+  '#dsh-gitv-self-update .dsh-gitv-self-text{display:flex;flex-direction:column;gap:2px;min-width:0}',
+  '#dsh-gitv-self-update strong{font-weight:500}',
+  '#dsh-gitv-self-update [data-gitv-self-body]{color:var(--dsw-alias-label-secondary,#bbb);overflow-wrap:anywhere}',
+  '@keyframes dsh-gitv-self-spin{to{transform:rotate(360deg)}}',
+  '@media(prefers-reduced-motion:reduce){#dsh-gitv-self-update .dsh-gitv-self-dot{animation-duration:2.4s}}',
+].join('');
+
+function ensureSelfOverlayStyle() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  if (document.getElementById(SELF_OVERLAY_STYLE_ID) !== null) return;
+  const style = document.createElement('style');
+  style.id = SELF_OVERLAY_STYLE_ID;
+  style.textContent = SELF_OVERLAY_CSS;
+  (document.head ?? document.body).append(style);
+}
+
+/** Draw or refresh the corner note that keeps a self-update visible after the page unmounts. */
+function showSelfUpdateOverlay(tr, version) {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  if (document.body === null || document.body === undefined) return;
+  ensureSelfOverlayStyle();
+  let card = document.getElementById(SELF_OVERLAY_ID);
+  if (card === null) {
+    card = document.createElement('div');
+    card.id = SELF_OVERLAY_ID;
+    card.setAttribute('role', 'status');
+    card.setAttribute('aria-live', 'polite');
+    const dot = document.createElement('span');
+    dot.className = 'dsh-gitv-self-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = 'dsh-gitv-self-text';
+    const title = document.createElement('strong');
+    title.setAttribute('data-gitv-self-title', '');
+    const body = document.createElement('span');
+    body.setAttribute('data-gitv-self-body', '');
+    text.append(title, body);
+    card.append(dot, text);
+    document.body.append(card);
+  }
+  const title = card.querySelector('[data-gitv-self-title]');
+  if (title !== null) title.textContent = tr('self.title');
+  const body = card.querySelector('[data-gitv-self-body]');
+  if (body !== null) body.textContent = tr('self.body', { version });
+}
+
+/** Remove the note and its stylesheet, on any normal activation or a switch that stayed loaded. */
+function hideSelfUpdateOverlay() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  const card = document.getElementById(SELF_OVERLAY_ID);
+  if (card !== null) card.remove();
+  const style = document.getElementById(SELF_OVERLAY_STYLE_ID);
+  if (style !== null) style.remove();
+}
+
+/**
  * Control token: the shell injects it, but a page served before this plugin activated has no inline token, so fall
  * back to a same-origin handshake and remember the answer. `request` drops the cache and retries once on 403.
  */
@@ -593,6 +662,11 @@ const store = {
   listeners: new Set(),
 };
 const notify = () => { for (const listener of [...store.listeners]) listener(); };
+/** Whether one row is this very bundle: switching it unloads the half that draws the page. */
+const isSelfRow = name => {
+  const self = store.overview?.self;
+  return typeof self === 'string' && self !== '' && self === name;
+};
 const subscribe = listener => { store.listeners.add(listener); return () => { store.listeners.delete(listener); }; };
 /** A minimal subscription: re-render on any store change; the snapshots are small and the reads are cheap. */
 function useStore() {
@@ -618,14 +692,13 @@ async function loadOverview(options) {
     notify();
     return store.overview;
   } catch (error) {
-    store.overviewPhase = 'error';
+    // A failed refresh keeps the list it already had; only a first read becomes an error page.
+    store.overviewPhase = store.overview === undefined ? 'error' : 'done';
     store.overviewError = error;
     notify();
     return undefined;
   }
 }
-/** Auto-load once: an error is retried only from the explicit control, never on every mount. */
-const ensureOverview = () => (store.overviewPhase === 'idle' ? loadOverview() : Promise.resolve(store.overview));
 async function loadVersions(name, options) {
   const refresh = options !== undefined && options.refresh === true;
   const previous = store.rows.get(name);
@@ -874,6 +947,13 @@ function GitRowView(props) {
       ]),
       h('div', { key: 'side', className: 'gitv-row-side' }, [
         loading ? spinnerOf() : null,
+        // Re-reading one repository ignores the short-lived remote cache, so a branch that moved
+        // shows up without checking every plugin in the tab.
+        buttonOf({
+          key: 'check',
+          disabled: loading,
+          onClick: () => { setExpanded(true); void loadVersions(row.name, { refresh: true }); },
+        }, tr('action.recheck')),
         buttonOf({
           'aria-expanded': expanded,
           'aria-label': tr('aria.toggleRow', { name: asText(row.name) }),
@@ -909,7 +989,9 @@ function GitVersionsTab(props) {
   const tr = trOf(props);
   const snap = useStore();
   const [busy, setBusy] = React.useState(false);
-  React.useEffect(() => { void ensureOverview(); }, []);
+  // This tab is the list of installs: re-read the profile on every mount so a bundle added or
+  // removed from the plugin manager never lingers here as a stale row.
+  React.useEffect(() => { void loadOverview({ refresh: true }); }, []);
   const overview = snap.overview;
   const rows = Array.isArray(overview?.rows) ? overview.rows : [];
   const phase = snap.overviewPhase;
@@ -1042,7 +1124,7 @@ function GitVersionsDetailSection(props) {
   const subject = props?.subject;
   const name = subject?.kind === 'bundle' ? subject?.pkg?.name : undefined;
   React.useEffect(() => {
-    if (typeof name === 'string' && name.length > 0) void ensureOverview();
+    if (typeof name === 'string' && name.length > 0) void loadOverview({ refresh: true });
   }, [name]);
   if (typeof name !== 'string' || name.length === 0) return null;
   const rows = Array.isArray(snap.overview?.rows) ? snap.overview.rows : [];
@@ -1295,10 +1377,20 @@ function SwitchDialog(props) {
     const body = { name: row.name, version: asText(version?.version), acceptRisk: acceptRisk === true, requestId };
     if (typeof version?.commit === 'string' && version.commit.length > 0) body.commit = version.commit;
     if (builds.length > 0) body.approvedBuilds = builds;
+    // Switching this very bundle unloads the page that would draw the progress, so the note goes
+    // onto <body> instead and outlives the module until the next activation removes it.
+    const selfSwitch = isSelfRow(row.name);
+    if (selfSwitch) showSelfUpdateOverlay(tr, asText(version?.version));
     try {
-      settle(await request('/switch', body));
+      const settled = await request('/switch', body);
+      // Only a successful switch that removed the bundle is followed by the reload that clears the
+      // note. Anything else (no-op, failure, restart pending) leaves this page in charge of it.
+      const reloadComing = settled?.ok === true && settled?.removed === true && settled?.application !== 'restart-required';
+      if (selfSwitch && !reloadComing) hideSelfUpdateOverlay();
+      settle(settled);
     } catch (error) {
       closeEvents();
+      if (selfSwitch) hideSelfUpdateOverlay();
       setFailure(error);
       setPhase('done');
     }
@@ -1338,6 +1430,7 @@ function SwitchDialog(props) {
       h('span', { key: 'to' }, asText(version?.version) + ' (' + shortSha(version?.commit) + ')'),
     ]));
     bodyParts.push(h('p', { key: 'offline' }, tr('dialog.offlineNote')));
+    if (isSelfRow(row.name)) bodyParts.push(noteOf(tr('self.confirm'), 'warn'));
     if (compatibility.kind === 'unknown') bodyParts.push(noteOf(tr('dialog.compatUnknown'), 'warn'));
     if (needsRisk) {
       bodyParts.push(h('div', { key: 'risk', className: 'gitv-warning' }, [
@@ -1688,6 +1781,8 @@ function ConfigPanel(props) {
 const inject = ['slots', 'locale', 'configForms'];
 
 function apply(ctx) {
+  // A finished self-update leaves its corner note behind for whatever activation comes next.
+  hideSelfUpdateOverlay();
   // Dictionaries are owned effects: unloading this half removes them again, and `bind` hands back one stable
   // translate function per namespace, which is what the module-level `t` calls after activation.
   const locale = ctx.locale;
@@ -1734,8 +1829,8 @@ module.exports = {
   inject,
   __internals: {
     t, NS, DICT, dictOf, fill,
-    request, controlToken, loadOverview, loadVersions, checkAll, ensureOverview, afterSwitch,
-    store, subscribe, currentOf, sourceMarker, refFromSpec,
+    request, controlToken, loadOverview, loadVersions, checkAll, afterSwitch,
+    store, subscribe, isSelfRow, showSelfUpdateOverlay, hideSelfUpdateOverlay, currentOf, sourceMarker, refFromSpec,
     formatRelativeTime, shortSha, dateText, summaryOf, failureText, canSwitch, switchBlockedReason,
     pendingBuildSelection, buildNameOf, versionBadge, compatibilityOf, sortVersions, compareSemver, parseSemver,
     errorText, outcomeOf, newRequestId, closeEvents, openEvents, ERROR_KEYS, FAILURE_KEYS, CHANNEL_KEYS,

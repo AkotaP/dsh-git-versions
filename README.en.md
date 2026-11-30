@@ -6,9 +6,10 @@ A DSH plugin for managing the versions of plugins installed from Git: list a rep
 
 ## Features
 
-- A **Git versions** tab listing every Git-sourced bundle in the current profile with its installed version and commit, and the versions its repository offers (semantic tags, or branch commits collapsed by manifest version). A branch the install spec names (such as `#playground`) and the branch a switch came from are followed too, instead of only the default branch.
+- A **Git plugin versions** tab listing every Git-sourced bundle in the current profile with its installed version and commit, and the versions its repository offers (semantic tags, or branch commits collapsed by manifest version). A branch the install spec names (such as `#playground`) and the branch a switch came from are followed too, instead of only the default branch; each row has its own **Recheck** that bypasses the short-lived cache.
 - A bundle detail section, shown only for a bundle that came from Git and styled like the page’s own version card (the installed version in one row, unfolding the versions to switch to).
 - Cache maintenance: the tab shows the cache folder, its size and the repository count, with open-folder and clear actions.
+- Self-update notice: switching the plugin itself keeps a progress note in the corner, and the UI returns once the install finishes.
 - Switching with an explicit confirmation, a downtime notice, a compatibility risk checkbox, per-item build-script approval, and automatic rollback on failure.
 - A read-only agent tool, `git_plugin_versions`.
 

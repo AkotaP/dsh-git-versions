@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Git 版本",
+    "title": "Git 插件版本",
     "description": "列出当前 profile 中从 Git 安装的插件，展示仓库里的可用版本（含降级），切换前预检兼容性并保留回滚点。",
     "detail": "docs/DETAIL.md"
   }

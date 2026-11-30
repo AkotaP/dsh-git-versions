@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Git versions",
+    "title": "Git plugin versions",
     "description": "Lists the bundles installed from Git in this profile, shows the versions their repositories offer (downgrades included), and switches one only after a compatibility check with a rollback point.",
     "detail": "docs/DETAIL.en.md"
   }

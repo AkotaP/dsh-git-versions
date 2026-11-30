@@ -1,4 +1,4 @@
-# Git versions
+# Git plugin versions
 
 English | [简体中文](DETAIL.md)
 
@@ -10,8 +10,8 @@ From the repository: **Settings → Plugins → Add plugin**, and paste `git+htt
 
 ## Where it appears
 
-- **Settings → Plugins → Git versions**: every Git-sourced bundle with its installed version and commit; check one or all, unfold a version list, switch from it.
-- **Bundle detail page → Git versions section**: shown only for a bundle that came from Git; same data as the tab, styled like the page's own version card: one row for the installed version and commit, unfolding the versions to switch to.
+- **Settings → Plugins → Git plugin versions**: every Git-sourced bundle with its installed version and commit; the profile is re-read on every open (an uninstalled bundle cannot linger), each row has **Recheck** to bypass the short-lived cache, and one button checks all.
+- **Bundle detail page → Git plugin versions section**: shown only for a bundle that came from Git; same data as the tab, styled like the page's own version card: one row for the installed version and commit, unfolding the versions to switch to.
 - An empty tab means the profile has no Git dependency. Registry versions stay in the plugin page section that already lists them.
 
 ## Where versions come from
@@ -38,6 +38,8 @@ Every remote read runs through a `git` child process this plugin starts, and tha
 6. On failure, reinstall the recorded commit and report both outcomes honestly.
 
 A target that declares install scripts stops for per-item approval; nothing is approved by default. A profile without hot reload reports that DSH must be restarted.
+
+Switching this plugin itself unmounts its own UI while the install runs. The confirmation says so, the progress note moves to the bottom-right corner of the page (outside React, so unloading the plugin does not remove it), and the next activation clears it.
 
 ## Compatibility
 
