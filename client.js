@@ -64,7 +64,7 @@ window.__ModuleLoader__.load({
         'installed': ['已装 {version}', 'installed {version}'],
         'current': ['当前', 'current'],
         'source.branch': ['分支 {ref}', 'branch {ref}'],
-        'source.pinned': ['已钉死 {sha}', 'pinned {sha}'],
+        'source.pinned': ['已固定 {sha}', 'pinned {sha}'],
         'source.untagged': ['无标签', 'untagged'],
         'source.default': ['默认分支', 'default branch'],
         'source.git': ['Git 来源', 'Git source'],
@@ -1210,8 +1210,10 @@ window.__ModuleLoader__.load({
         const commit = shortSha(current.commit);
         const marker = sourceMarker(row, entry?.list);
         const markerText = marker === undefined ? '' : (typeof marker === 'string' ? marker : tr(marker.key, marker.params));
+        // A pinned row already names the commit in its badge, so the sub-line does not repeat it.
+        const pinned = marker !== undefined && marker !== null && typeof marker === 'object' && marker.key === 'source.pinned';
         const sub = [
-          commit.length === 0 ? tr('detail.noCommit') : tr('detail.currentCommit', { sha: commit }),
+          pinned ? '' : (commit.length === 0 ? tr('detail.noCommit') : tr('detail.currentCommit', { sha: commit })),
           markerText,
         ].filter(part => part.length > 0).join(' · ');
         return h('section', { className: 'gitv-section', 'aria-label': tr('detailTitle'), 'data-git-versions-detail': true }, [

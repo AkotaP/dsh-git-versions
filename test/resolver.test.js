@@ -369,11 +369,11 @@ test('显式分支：切到 main 之后仍能读回 playground', async () => {
   assert.equal(missing.requestedBranch, null);
 });
 
-test('切换记住的分支提示让钉死后的下一次列表仍跟着那条分支', async () => {
+test('切换记住的分支提示让固定后的下一次列表仍跟着那条分支', async () => {
   const repo = state.fixture.repos.sideBranch;
   const source = sourceOf(repo);
   await state.resolver.rememberBranch(source, 'playground');
   const list = await state.resolver.list(source);
-  assert.deepEqual(list.branches, ['playground', 'main'], '规格已经钉死后仍能回到原分支');
+  assert.deepEqual(list.branches, ['playground', 'main'], '规格已经固定后仍能回到原分支');
   assert.equal(list.versions.some(row => row.version === '1.2.1-playground.2'), true);
 });

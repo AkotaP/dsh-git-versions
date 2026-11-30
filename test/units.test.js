@@ -96,7 +96,7 @@ test('parseGitSource 读出 pinned commit 与 path: 子目录', () => {
   const full = parseGitSource('git+https://github.com/owner/repo.git#' + sha + '&path:apps/web');
   assert.equal(full.pinned, sha.toLowerCase(), 'commit 统一小写，比较时不受大小写影响');
   assert.equal(full.subdir, 'apps/web');
-  // pnpm 只认一个 commit：写两个等于没钉死
+  // pnpm 只认一个 commit：写两个等于没固定
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#' + sha + '&' + 'b'.repeat(40)).pinned, undefined);
   // 短 sha 不是 commit，宁可当没钉
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#abc123').pinned, undefined);
@@ -106,7 +106,7 @@ test('parseGitSource 读出 pinned commit 与 path: 子目录', () => {
   assert.equal(parseGitSource('github:owner/repo#playground').ref, 'playground');
   assert.equal(parseGitSource('github:owner/repo#playground').pinned, undefined);
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#semver:^1.0.0').ref, undefined, 'semver 范围不是分支');
-  assert.equal(parseGitSource('git+https://github.com/owner/repo.git#' + sha).ref, undefined, '钉死 commit 时不猜分支');
+  assert.equal(parseGitSource('git+https://github.com/owner/repo.git#' + sha).ref, undefined, '固定 commit 时不猜分支');
 });
 
 test('pinnedSpec 在原来的地址上追加 commit 与 path:', () => {

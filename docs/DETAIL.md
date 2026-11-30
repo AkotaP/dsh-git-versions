@@ -6,7 +6,7 @@
 
 ## 安装
 
-从仓库安装：**设置 → 插件 → 添加插件**，粘贴 `git+https://github.com/AkotaP/dsh-git-versions`（或简写 `github:AkotaP/dsh-git-versions`）。手工写入 profile 依赖、以及钉死某个 commit 的写法见 [README](../README.md#安装)。
+从仓库安装：**设置 → 插件 → 添加插件**，粘贴 `git+https://github.com/AkotaP/dsh-git-versions`（或简写 `github:AkotaP/dsh-git-versions`）。手工写入 profile 依赖、以及固定到某个提交的写法见 [README](../README.md#安装)。
 
 ## 入口
 
@@ -77,7 +77,7 @@
 - 只管理当前 profile；切换另一个 profile 的插件需要在该 profile 中启用本插件。
 - 需要 PATH 上有可用的 `git`；缺失时版本列表报“git 不可用”，已装插件不受影响。
 - 不列 npm registry 的版本，不自动升级，不后台轮询。
-- 未钉死 commit 的 Git 依赖，其“已装 commit”从 pnpm 的模块清单尽力读取；读不到时只显示版本号，回滚按保存的规格重装。
+- 没有固定提交的 Git 依赖，其“已装 commit”从 pnpm 的模块清单尽力读取；读不到时只显示版本号，回滚按保存的规格重装。
 - 私有仓库需要系统 Git 已配置的凭据；插件不做交互式登录。
 
 ## 排查

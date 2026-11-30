@@ -68,9 +68,9 @@
 }
 ```
 
-- `rows` 只含来源是 Git、且 profile `dependencies` 仍声明该名字的依赖（列出前会核对一次，卸载残留不会出现），按名称升序。`pinned` 是已保存规格里钉死的完整 40 位 commit，未钉死为 `null`。
+- `rows` 只含来源是 Git、且 profile `dependencies` 仍声明该名字的依赖（列出前会核对一次，卸载残留不会出现），按名称升序。`pinned` 是已保存规格里固定到的完整 40 位 commit，没有固定则为 `null`。
 - `self` 是本插件自身的包名。切换这一行会把本插件的客户端半卸载，界面据此改用页面外的进度提示（见 §5）。
-- `spec` 是 profile 里保存的依赖值，UI 的「分支 / 钉死」标记从它读。
+- `spec` 是 profile 里保存的依赖值，UI 的「分支 / 固定」标记从它读。
 - `installedCommit` 尽力而为：从 `node_modules/.modules.yaml` 的 `hoistedLocations` 键里取（`#<sha>` 或 `tarball/<sha>`），取不到为 `null`，不编造。
 - `error` 为 `{ "code": string, "message": string }` 或 `null`；出现时该行仍要显示，但禁用切换。
 
@@ -123,7 +123,7 @@
 - `ref` 只给 tag 名，分支行该字段为 undefined；分支行的分支名在 `branch`，tag 行的 `branch` 为 null。
 - `defaultBranch` 是远端的默认分支；`branches` 是这次实际读的分支（按优先级排列，最多 4 条，最后一条总是默认分支）。
 - `heads` 是远端全部分支名（默认分支在前），界面据此画分支选择器；`requestedBranch` 是 `branch` 参数真的生效时的分支名，否则为 `null`。
-- 带 `branch=<分支>` 时只读这一条分支（不存在则退回自动计划）：切换把规格钉死成 commit 之后，界面靠它读回别的分支。
+- 带 `branch=<分支>` 时只读这一条分支（不存在则退回自动计划）：切换把规格固定成提交之后，界面靠它读回别的分支。
 - `compatible` 为 `false` 时允许切换，但必须带 `acceptRisk: true`。`unknown: true` 表示本机无法判定（例如清单读不出），UI 按“未知”显示，不当作不兼容。
 - `omitted` 是因 `maxVersions` 截断而未列出的数量。
 - `failure` 为 `{ "kind": "network" | "denied" | "git-unavailable" | "timeout" | "too-large" | "unknown", "message": string }` 或 `null`；非空时 `versions` 仍可能是部分结果。

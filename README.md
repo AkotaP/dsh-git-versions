@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-DSH 插件：管理从 Git 安装的插件版本。补上 Host 只允许“升到钉死 commit”的空缺，支持列出仓库版本、降级、平级换 commit，并在失败时回滚。
+DSH 插件：管理从 Git 安装的插件版本。Host 自带的更新只能把插件升到某个指定提交，不能降级、也不能在同一版本内换提交；本插件补上这些操作：列出仓库版本、降级、平级换 commit，并在失败时回滚。
 
 ## 功能
 
@@ -26,7 +26,7 @@ DSH 插件：管理从 Git 安装的插件版本。补上 Host 只允许“升�
    `dsh.profile.bundles` 加入 `"dsh-git-versions"`，再在 profile 目录执行 `pnpm install`。
 4. 本地开发仍可用 `"dsh-git-versions": "link:<本目录>"`。
 
-固定到某个提交：`git+https://github.com/AkotaP/dsh-git-versions#<40 位 commit>`（本插件自己也能识别并管理这种钉死来源）。
+固定到某个提交：`git+https://github.com/AkotaP/dsh-git-versions#<40 位 commit>`（本插件自己也能识别并管理这种固定到提交的来源）。
 
 `engines.dsh` 要求 `>=0.2.3-alpha.2`。
 
