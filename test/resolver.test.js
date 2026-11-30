@@ -2,6 +2,8 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
+import { mkdir, writeFile } from 'node:fs/promises';
+
 import { RepositoryCache } from '../src/repository.js';
 import { VersionResolver } from '../src/versions.js';
 import {
@@ -227,6 +229,26 @@ test('重复调用命中缓存：同一个仓库只 ls-remote 一次', async () 
   assert.equal(state.lsRemoteCalls, base + 3);
 });
 
+test('缓存维护：统计占用与仓库数，清理后归零', async () => {
+  const dir = path.join(state.fixture.root, 'cache-maintenance');
+  const repository = new RepositoryCache({ dir, timeoutMs: 5000, maxBytes: 2 * 1024 * 1024 });
+  await mkdir(path.join(dir, 'one'), { recursive: true });
+  await writeFile(path.join(dir, 'one', 'HEAD'), Buffer.alloc(1500));
+  await mkdir(path.join(dir, 'two'), { recursive: true });
+  await writeFile(path.join(dir, 'two', 'HEAD'), Buffer.alloc(2500));
+
+  const stats = await repository.stats();
+  assert.equal(stats.dir, dir);
+  assert.equal(stats.repositories, 2);
+  assert.equal(stats.bytes, 4000);
+  assert.equal(stats.maxBytes, 2 * 1024 * 1024);
+
+  await repository.clear();
+  const cleared = await repository.stats();
+  assert.equal(cleared.repositories, 0);
+  assert.equal(cleared.bytes, 0);
+});
+
 test('verifyManifests: false 时不读 package.json，版本退回 tag 名', async () => {
   const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-no-verify'), timeoutMs: 30000 });
   const resolver = new VersionResolver({
@@ -243,4 +265,50 @@ test('verifyManifests: false 时不读 package.json，版本退回 tag 名', asy
   assert.equal(row.compatibility.unknown, true, '没读清单就判不了兼容性');
   assert.equal(row.hasBuildScript, false);
   assert.equal(typeof row.publishedAt, 'number', 'commit 仍然取了，日期照常给');
+});
+
+test('规格点名的分支会被列出，默认分支同时保留', async () => {
+  const repo = state.fixture.repos.sideBranch;
+  const plain = await state.resolver.list(sourceOf(repo));
+  assert.deepEqual(plain.branches, ['main'], '没有 ref 时只走默认分支');
+  assert.equal(plain.defaultBranch, 'main');
+  assert.deepEqual(plain.versions.map(row => row.version), ['1.1.0', '1.0.0']);
+  assert.deepEqual(plain.versions.map(row => row.branch), ['main', 'main']);
+
+  const named = await state.resolver.list(sourceOf(repo, { ref: 'playground' }));
+  assert.deepEqual(named.branches, ['playground', 'main'], '点名的分支排在默认分支前面');
+  assert.ok(named.versions.some(row => row.version === '1.2.1-playground.2'), '侧分支的版本要出现在列表里');
+  const row = named.versions.find(candidate => candidate.version === '1.2.1-playground.2');
+  assert.equal(row.branch, 'playground');
+  assert.equal(row.channel, 'branch');
+  assert.equal(row.ref, undefined, 'ref 只留给 tag 名，分支名走 branch 字段');
+});
+
+test('已装 commit 正好是某分支尖端时，该分支也被列出并标记已装', async () => {
+  const repo = state.fixture.repos.sideBranch;
+  const tip = repo.sameVersion.newer;
+  const list = await state.resolver.list(sourceOf(repo), { installedCommit: tip });
+  assert.deepEqual(list.branches, ['playground', 'main']);
+  assert.deepEqual(list.versions.filter(row => row.installed).map(row => row.version), ['1.2.1-playground.2']);
+});
+
+test('同一版本有多个提交时，列表指向实际装着的那个 commit', async () => {
+  const repo = state.fixture.repos.sideBranch;
+  const shared = repo.sameVersion;
+  const list = await state.resolver.list(sourceOf(repo, { ref: 'playground' }), { installedCommit: shared.older });
+  const row = list.versions.find(candidate => candidate.version === shared.version);
+  assert.equal(row.commit, shared.older, '已装 commit 属于这个版本时要显示它，而不是较新的同版本提交');
+  assert.equal(row.installed, true);
+
+  const plain = await state.resolver.list(sourceOf(repo, { ref: 'playground' }));
+  assert.equal(plain.versions.find(candidate => candidate.version === shared.version).commit, shared.newer, '没有已装事实时保留较新的提交');
+});
+
+test('切换记住的分支提示让钉死后的下一次列表仍跟着那条分支', async () => {
+  const repo = state.fixture.repos.sideBranch;
+  const source = sourceOf(repo);
+  await state.resolver.rememberBranch(source, 'playground');
+  const list = await state.resolver.list(source);
+  assert.deepEqual(list.branches, ['playground', 'main'], '规格已经钉死后仍能回到原分支');
+  assert.equal(list.versions.some(row => row.version === '1.2.1-playground.2'), true);
 });

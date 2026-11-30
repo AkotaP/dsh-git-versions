@@ -52,7 +52,7 @@ export function isSemverTag(name) {
 /**
  * Read one saved dependency value into the repository it names.
  * @param {string} raw
- * @returns {{ spec: string, transport: 'https' | 'ssh' | 'file', origin: string, url: string, sshUrl: string | undefined, subdir: string | undefined, pinned: string | undefined } | undefined}
+ * @returns {{ spec: string, transport: 'https' | 'ssh' | 'file', origin: string, url: string, sshUrl: string | undefined, subdir: string | undefined, pinned: string | undefined, ref: string | undefined } | undefined}
  */
 export function parseGitSource(raw) {
   if (typeof raw !== 'string') return undefined;
@@ -66,6 +66,12 @@ export function parseGitSource(raw) {
   const commits = parameters.filter(part => !part.startsWith('path:'));
   // pnpm reads the last of repeated parameters, so a spec naming two commits names none.
   const pinned = commits.length === 1 && FULL_COMMIT.test(commits[0]) ? commits[0].toLowerCase() : undefined;
+  // A fragment that is neither a commit nor a semver range names the branch or tag pnpm installed
+  // from: `github:owner/repo#playground`. The version list follows that ref instead of only the
+  // default branch, which is the one thing the saved spec alone can tell it.
+  const ref = pinned === undefined && commits.length === 1 && commits[0].trim() !== '' && !/^semver:/i.test(commits[0])
+    ? commits[0].trim()
+    : undefined;
   const subdir = paths.length === 0 ? undefined : paths.at(-1).slice('path:'.length).replace(/^\/+|\/+$/g, '') || undefined;
 
   const shorthand = /^([a-z]+):(.*)$/i.exec(location);
@@ -74,7 +80,7 @@ export function parseGitSource(raw) {
     const path = shorthand[2].replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
     if (path === '') return undefined;
     const url = `https://${shorthandHost}/${path}.git`;
-    return { spec, transport: 'https', origin: `${shorthandHost}/${path}`, url, sshUrl: `ssh://git@${shorthandHost}/${path}.git`, subdir, pinned };
+    return { spec, transport: 'https', origin: `${shorthandHost}/${path}`, url, sshUrl: `ssh://git@${shorthandHost}/${path}.git`, subdir, pinned, ref };
   }
 
   const scp = /^([^@/\s]+)@([^:/\s]+):(.*)$/.exec(location);
@@ -83,7 +89,7 @@ export function parseGitSource(raw) {
     if (path === '') return undefined;
     return {
       spec, transport: 'ssh', origin: `${scp[2].toLowerCase()}/${path}`,
-      url: `ssh://${scp[1]}@${scp[2]}/${path}.git`, sshUrl: undefined, subdir, pinned,
+      url: `ssh://${scp[1]}@${scp[2]}/${path}.git`, sshUrl: undefined, subdir, pinned, ref,
     };
   }
 
@@ -94,7 +100,7 @@ export function parseGitSource(raw) {
     // A local repository is a legitimate Git source; keep the URL as given, which is what pnpm saved.
     const raw = location.replace(/^git\+/i, '');
     const pathname = new URL(raw).pathname.replace(/\\/g, '/');
-    return { spec, transport: 'file', origin: ('file://' + pathname).toLowerCase(), url: raw, sshUrl: undefined, subdir, pinned };
+    return { spec, transport: 'file', origin: ('file://' + pathname).toLowerCase(), url: raw, sshUrl: undefined, subdir, pinned, ref };
   }
   let parsed;
   try { parsed = new URL(location.replace(/^git\+/i, '')); } catch { return undefined; }
@@ -108,7 +114,7 @@ export function parseGitSource(raw) {
     : `${parsed.protocol}//${host}/${path}.git`;
   return {
     spec, transport: parsed.protocol === 'ssh:' ? 'ssh' : 'https',
-    origin: `${host.toLowerCase()}/${path}`, url, sshUrl, subdir, pinned,
+    origin: `${host.toLowerCase()}/${path}`, url, sshUrl, subdir, pinned, ref,
   };
 }
 

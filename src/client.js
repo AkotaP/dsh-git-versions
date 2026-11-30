@@ -25,6 +25,7 @@ const DICT = {
   'head.countNever': ['共 {count} 个 Git 来源插件', '{count} Git-sourced plugins'],
   'action.checkAll': ['全部检查', 'Check all'],
   'action.checkOne': ['检查版本', 'Check versions'],
+  'action.recheck': ['重新检查', 'Recheck'],
   'action.retry': ['重试', 'Retry'],
   'action.refresh': ['刷新', 'Refresh'],
   'action.switch': ['切换', 'Switch'],
@@ -37,6 +38,16 @@ const DICT = {
   'action.hideLog': ['收起日志', 'Hide the log'],
   'action.approveBuilds': ['勾选后重试', 'Retry with the approved scripts'],
   'action.cancelSwitch': ['取消切换', 'Cancel the switch'],
+  'action.openCache': ['打开缓存目录', 'Open cache folder'],
+  'action.clearCache': ['清理缓存', 'Clear cache'],
+  'cache.title': ['缓存', 'Cache'],
+  'cache.loading': ['正在读取缓存…', 'Reading the cache…'],
+  'cache.summary': ['{size} · {count} 个仓库 · 上限 {limit}', '{size} · {count} repositories · limit {limit}'],
+  'cache.dir': ['目录 {path}', 'folder {path}'],
+  'cache.confirm': ['清理后所有版本的远端缓存都会失效，下次检查会重新读取。', 'Every cached repository is removed; the next check reads the remote again.'],
+  'cache.clearConfirm': ['确认清理', 'Clear cache'],
+  'cache.cleared': ['缓存已清理', 'Cache cleared'],
+  'cache.error': ['缓存操作失败：{reason}', 'Cache operation failed: {reason}'],
   'installed': ['已装 {version}', 'installed {version}'],
   'current': ['当前', 'current'],
   'source.branch': ['分支 {ref}', 'branch {ref}'],
@@ -50,6 +61,7 @@ const DICT = {
   'channel.stable': ['稳定', 'stable'],
   'channel.prerelease': ['预发布', 'pre-release'],
   'channel.branch': ['分支', 'branch'],
+  'channel.branchNamed': ['分支 {ref}', 'branch {ref}'],
   'compat.compatible': ['兼容', 'compatible'],
   'compat.incompatible': ['不兼容', 'incompatible'],
   'compat.unknown': ['兼容性未知', 'compatibility unknown'],
@@ -422,6 +434,27 @@ const CSS = `
 .gitv-section-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px}
 .gitv-section-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
 .gitv-section-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);min-width:0;overflow-wrap:anywhere}
+/* The tab's maintenance row: what the bare-repository cache holds and the two actions on it. */
+.gitv-cache{display:flex;flex-direction:column;gap:8px;min-width:0;padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l2)}
+.gitv-cache-line{display:flex;align-items:center;gap:8px;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.gitv-cache-dir{margin:0;font-family:var(--gitv-mono);font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.gitv-cache-confirm{display:flex;flex-direction:column;gap:8px;padding:10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform)}
+.gitv-cache-confirm p{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+/* The detail page's section card: the same summary panel the page draws for registry versions. */
+.gitv-panel{box-sizing:border-box;min-width:0;overflow:hidden;border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill)}
+.gitv-panel-summary{box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:12px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.gitv-panel-summary:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.gitv-panel-summary[aria-expanded=true]{background:var(--dsw-alias-bg-module-platform)}
+.gitv-panel-summary:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
+.gitv-panel-summary[aria-expanded=true] .gitv-chevron{transform:rotate(180deg)}
+.gitv-panel-text{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
+.gitv-panel-title{font-size:14px;line-height:20px;font-weight:500}
+.gitv-panel-sub{font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.gitv-panel-end{display:inline-flex;flex:none;align-items:center;gap:8px;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.gitv-panel-body{padding:0 16px;border-top:.5px solid var(--dsw-alias-border-l2)}
+.gitv-panel-body .gitv-version-list{margin-top:0;border-top:0}
+.gitv-panel-body .gitv-vrow{padding:12px 0}
+.gitv-panel-body .gitv-note{margin:12px 0}
 .gitv-scrim{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1)}
 .gitv-dialog{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;width:min(520px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:16px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-3);border:.5px solid var(--dsw-alias-border-l2);box-shadow:0 16px 40px var(--dsw-alias-bg-mask-1)}
 .gitv-dialog h2{margin:0;font-size:15px;line-height:22px;font-weight:500}
@@ -713,7 +746,8 @@ const refFromSpec = spec => {
 const sourceMarker = (row, list) => {
   const pinned = row?.git?.pinned;
   if (typeof pinned === 'string' && pinned.length > 0) return { key: 'source.pinned', params: { sha: shortSha(pinned) }, tone: 'neutral' };
-  const ref = refFromSpec(row?.source);
+  // Overview rows carry the saved spec as `spec`; a bundle page's own view calls it `source`.
+  const ref = refFromSpec(row?.spec ?? row?.source);
   if (ref.length > 0) return { key: 'source.branch', params: { ref }, tone: 'neutral' };
   if (list !== undefined && list !== null && list.hasTags === false) return { key: 'source.untagged', tone: 'neutral' };
   if (typeof row?.installedCommit === 'string' && row.installedCommit.length > 0) return { key: 'source.default', tone: 'neutral' };
@@ -777,6 +811,10 @@ function VersionList(props) {
 function VersionRow(props) {
   const { row, version, current, t: tr, onSwitch } = props;
   const channel = versionBadge(version);
+  // A branch row names the branch it was read from: two branches can carry the same version.
+  const channelText = channel.channel === 'branch' && typeof version?.branch === 'string' && version.branch !== ''
+    ? tr('channel.branchNamed', { ref: version.branch })
+    : tr(channel.key);
   const compatibility = compatibilityOf(version);
   const installed = version?.installed === true || (typeof current?.version === 'string' && version?.version === current.version);
   const blocked = switchBlockedReason(row, { ...version, installed });
@@ -786,7 +824,7 @@ function VersionRow(props) {
   const sha = shortSha(version?.commit);
   if (sha.length > 0) meta.push(h('span', { key: 'sha', title: asText(version?.commit) }, sha));
   const tags = [
-    badgeOf(tr(channel.key)),
+    badgeOf(channelText),
     compatibility.kind === 'compatible' ? badgeOf(tr('compat.compatible')) : null,
     compatibility.kind === 'incompatible' ? badgeOf(tr('compat.incompatible'), 'danger') : null,
     compatibility.kind === 'unknown' ? badgeOf(tr('compat.unknown'), 'warn') : null,
@@ -911,7 +949,87 @@ function GitVersionsTab(props) {
   } else {
     body = h('div', { className: 'gitv-rows' }, rows.map(row => h(GitRowView, { key: asText(row.name), row, t: tr })));
   }
-  return h('div', { className: 'gitv-root', 'data-git-versions-tab': true }, [header, body]);
+  return h('div', { className: 'gitv-root', 'data-git-versions-tab': true }, [header, body, h(CacheBar, { key: 'cache', t: tr })]);
+}
+
+/**
+ * The maintenance row under the tab: what the bare-repository cache holds, the folder it lives in,
+ * and the two actions the host offers for it. Opening the folder is the platform file manager's
+ * job; clearing drops the repositories and the in-process tag cache together.
+ */
+function CacheBar(props) {
+  const tr = trOf(props);
+  const [info, setInfo] = React.useState(undefined);
+  const [busy, setBusy] = React.useState(false);
+  const [confirming, setConfirming] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [status, setStatus] = React.useState('');
+  const load = React.useCallback(async () => {
+    try {
+      setInfo(await request('/cache'));
+      setError('');
+    } catch (cause) {
+      setError(asText(cause?.message ?? cause));
+    }
+  }, []);
+  React.useEffect(() => { void load(); }, [load]);
+  const run = async path => {
+    setBusy(true);
+    setStatus('');
+    try {
+      const payload = await request(path, {});
+      if (path === '/cache/clear') {
+        setInfo(payload);
+        setConfirming(false);
+        setStatus(tr('cache.cleared'));
+      } else {
+        await load();
+      }
+      setError('');
+    } catch (cause) {
+      setError(asText(cause?.message ?? cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const known = info !== undefined;
+  const summary = known
+    ? tr('cache.summary', { size: formatBytes(info.bytes), count: asText(info.repositories), limit: formatBytes(info.maxBytes) })
+    : tr('cache.loading');
+  return h('section', { className: 'gitv-cache', 'aria-label': tr('cache.title'), 'data-git-versions-cache': true }, [
+    h('div', { key: 'head', className: 'gitv-section-head' }, [
+      h('h4', { key: 'title', className: 'gitv-section-title' }, tr('cache.title')),
+      h('div', { key: 'actions', className: 'gitv-actions' }, [
+        buttonOf({ key: 'open', disabled: busy, onClick: () => { void run('/cache/open'); } }, tr('action.openCache')),
+        buttonOf({
+          key: 'clear',
+          variant: 'outline',
+          disabled: busy || !known || info.repositories === 0,
+          onClick: () => { setConfirming(true); setStatus(''); },
+        }, tr('action.clearCache')),
+      ]),
+    ]),
+    h('p', { key: 'summary', className: 'gitv-cache-line' }, [
+      known ? null : spinnerOf(),
+      known ? null : ' ',
+      summary,
+    ]),
+    !known || typeof info.dir !== 'string' || info.dir.length === 0
+      ? null
+      : h('p', { key: 'dir', className: 'gitv-cache-dir', title: info.dir }, tr('cache.dir', { path: info.dir })),
+    confirming ? h('div', { key: 'confirm', className: 'gitv-cache-confirm' }, [
+      h('p', { key: 'text' }, tr('cache.confirm')),
+      h('div', { key: 'actions', className: 'gitv-actions' }, [
+        buttonOf({ key: 'ok', variant: 'primary', disabled: busy, onClick: () => { void run('/cache/clear'); } }, [
+          busy ? spinnerOf() : null,
+          tr('cache.clearConfirm'),
+        ]),
+        buttonOf({ key: 'cancel', disabled: busy, onClick: () => setConfirming(false) }, tr('action.cancel')),
+      ]),
+    ]) : null,
+    status.length === 0 ? null : h('p', { key: 'status', className: 'gitv-statusline', 'data-tone': 'success', role: 'status' }, status),
+    error.length === 0 ? null : noteOf(tr('cache.error', { reason: error }), 'error'),
+  ]);
 }
 
 /**
@@ -950,24 +1068,48 @@ function DetailBody(props) {
     if (!open && entry === undefined) void loadVersions(row.name);
   };
   const commit = shortSha(current.commit);
+  const marker = sourceMarker(row, entry?.list);
+  const markerText = marker === undefined ? '' : (typeof marker === 'string' ? marker : tr(marker.key, marker.params));
+  const sub = [
+    commit.length === 0 ? tr('detail.noCommit') : tr('detail.currentCommit', { sha: commit }),
+    markerText,
+  ].filter(part => part.length > 0).join(' · ');
   return h('section', { className: 'gitv-section', 'aria-label': tr('detailTitle'), 'data-git-versions-detail': true }, [
     h('div', { key: 'head', className: 'gitv-section-head' }, [
       h('h4', { key: 'title', className: 'gitv-section-title' }, tr('detailTitle')),
-      h('div', { key: 'meta', className: 'gitv-section-meta' }, [
-        h('span', { key: 'version' }, tr('detail.currentVersion', { version: asText(current.version) })),
-        h('span', { key: 'commit', className: 'gitv-vnum', title: asText(current.commit) }, commit.length === 0 ? tr('detail.noCommit') : tr('detail.currentCommit', { sha: commit })),
-      ]),
-      h('span', { key: 'spacer', style: { flex: '1 1 auto' } }),
       h('div', { key: 'actions', className: 'gitv-actions' }, [
-        buttonOf({ key: 'check', variant: 'outline', onClick: check }, tr('action.checkOne')),
-        buttonOf({ key: 'toggle', 'aria-expanded': open, 'aria-label': tr('aria.toggleRow', { name: asText(row.name) }), onClick: toggle },
-          [tr('action.switchVersions'), h('span', { key: 'chev', className: 'gitv-chevron', 'aria-hidden': true })]),
+        buttonOf({ key: 'check', onClick: check }, entry?.list === undefined ? tr('action.checkOne') : tr('action.recheck')),
       ]),
     ]),
     row.error !== null && row.error !== undefined
       ? noteOf(tr('row.error', { reason: asText(row.error.message ?? row.error.code) }), 'error')
       : null,
-    open ? h(VersionList, { key: 'versions', row, entry, t: tr, onSwitch: version => setDialog(version) }) : null,
+    // The card the page draws for registry versions, so a Git-sourced bundle reads the same: a
+    // summary row carrying the installed version and commit, unfolding the switchable versions.
+    h('div', { key: 'panel', className: 'gitv-panel' }, [
+      h('button', {
+        key: 'summary',
+        type: 'button',
+        className: 'gitv-panel-summary',
+        'aria-expanded': open,
+        onClick: toggle,
+      }, [
+        h('span', { key: 'text', className: 'gitv-panel-text' }, [
+          h('span', { key: 'title', className: 'gitv-panel-title' }, tr('detail.currentVersion', { version: asText(current.version) })),
+          h('span', { key: 'sub', className: 'gitv-panel-sub' }, sub),
+        ]),
+        h('span', { key: 'end', className: 'gitv-panel-end' }, [
+          entry?.phase === 'loading' ? spinnerOf() : null,
+          tr('action.switchVersions'),
+          h('span', { key: 'chev', className: 'gitv-chevron', 'aria-hidden': true }),
+        ]),
+      ]),
+      open
+        ? h('div', { key: 'body', className: 'gitv-panel-body' }, [
+          h(VersionList, { row, entry, t: tr, onSwitch: version => setDialog(version) }),
+        ])
+        : null,
+    ]),
     dialog === undefined ? null : h(SwitchDialog, {
       key: 'dialog',
       row,
@@ -1302,6 +1444,14 @@ function SwitchDialog(props) {
 /** The Loader row id the host half registers; `configForms.get` is keyed by it, not by the package name. */
 const CONFIG_ROW_ID = 'git-versions';
 const MIB = 1048576;
+/** Bytes as the maintenance row shows them: KiB below one MiB, one decimal under ten, GiB above one. */
+const formatBytes = bytes => {
+  const value = typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const mib = value / MIB;
+  if (mib < 1) return Math.round(value / 1024) + ' KiB';
+  if (mib < 1024) return (mib < 10 ? mib.toFixed(1) : String(Math.round(mib))) + ' MiB';
+  return (mib / 1024).toFixed(1) + ' GiB';
+};
 const CONFIG_FALLBACK = {
   includePrerelease: false,
   verifyManifests: true,
@@ -1589,7 +1739,7 @@ module.exports = {
     formatRelativeTime, shortSha, dateText, summaryOf, failureText, canSwitch, switchBlockedReason,
     pendingBuildSelection, buildNameOf, versionBadge, compatibilityOf, sortVersions, compareSemver, parseSemver,
     errorText, outcomeOf, newRequestId, closeEvents, openEvents, ERROR_KEYS, FAILURE_KEYS, CHANNEL_KEYS,
-    CSS, GitVersionsTab, GitVersionsDetailSection, DetailBody, GitRowView, VersionList, VersionRow, SwitchDialog,
+    CSS, GitVersionsTab, CacheBar, formatBytes, GitVersionsDetailSection, DetailBody, GitRowView, VersionList, VersionRow, SwitchDialog,
     ConfigPanel, CONFIG_FIELDS, CONFIG_FALLBACK, CONFIG_FIELD_BY_KEY, CONFIG_ROW_ID, MIB,
     bytesToMiB, mibToBytes, normalizeConfigDraft, configValueOf, configTextOf, configSummaryOf, cacheDirTextOf,
   },

@@ -169,6 +169,25 @@ export function installWebControl(webServer, deps) {
         return;
       }
 
+      if (action === 'cache') {
+        if (req.method !== 'GET') { sendJson(res, 405, { error: 'use GET' }); return; }
+        sendJson(res, 200, await deps.cache.stats());
+        return;
+      }
+
+      if (action === 'cache/open') {
+        if (req.method !== 'POST') { sendJson(res, 405, { error: 'use POST' }); return; }
+        sendJson(res, 200, { opened: await deps.cache.open() });
+        return;
+      }
+
+      if (action === 'cache/clear') {
+        if (req.method !== 'POST') { sendJson(res, 405, { error: 'use POST' }); return; }
+        deps.logger?.warn?.('git-versions: clearing the repository cache');
+        sendJson(res, 200, await deps.cache.clear());
+        return;
+      }
+
       if (action === 'switch') {
         if (req.method !== 'POST') { sendJson(res, 405, { error: 'use POST' }); return; }
         const body = await readJson(req);

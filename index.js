@@ -268,6 +268,16 @@ export function apply(ctx, rawConfig) {
       findRow,
       versions,
       switcher,
+      cache: {
+        stats: () => repository.stats(),
+        clear: async () => {
+          // The in-process tag cache would otherwise keep serving answers for a directory that is gone.
+          versions.clear();
+          await repository.clear();
+          return repository.stats();
+        },
+        open: () => repository.openDirectory(),
+      },
       bus: ctx,
       logger,
     });
@@ -306,6 +316,7 @@ export function apply(ctx, rawConfig) {
             subdir: row.git.subdir, failure: list.failure,
             versions: list.versions.map(version => ({
               version: version.version, commit: version.commit, channel: version.channel,
+              branch: version.branch ?? null, ref: version.ref ?? null,
               publishedAt: version.publishedAt, compatible: version.compatibility.compatible,
               hasBuildScript: version.hasBuildScript, installed: version.installed,
             })),

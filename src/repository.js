@@ -6,9 +6,10 @@
  * The clone is partial (blob:none): a fetch brings commits and trees of one level, and reading a file
  * lazily downloads that one blob. A server that refuses the filter gets a plain shallow fetch instead.
  */
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { classifyGitFailure, gitDiagnostic, runGit } from './git.js';
 
@@ -44,6 +45,10 @@ const REPAIRABLE = /shallow|did not send all necessary objects|unable to read|in
 const FILTER_REFUSED = /filtering not recognized|does not support filter|filter.*(?:not supported|unsupported)|unexpected filter/i;
 /** The marker that records the promisor configuration of one cached repository. */
 const PARTIAL_MARKER = '.git-versions-partial';
+/** The file that remembers the branch a switch came from, so a pinned spec can still list it. */
+const BRANCH_HINTS = 'branches.json';
+/** How many repositories the hint file keeps; it is a hint, not a record worth growing. */
+const BRANCH_HINT_LIMIT = 100;
 
 /**
  * Bare repositories keyed by remote URL, with a shared size budget.
@@ -87,6 +92,51 @@ export class RepositoryCache {
   /** @param {string} url */
   dirOf(url) {
     return join(this.dir, this.keyOf(url));
+  }
+
+  /**
+   * The key branch hints are filed under: the same repository directory a source names.
+   * @param {{ origin?: string, subdir?: string | null }} source
+   */
+  hintKey(source) {
+    return String(source?.origin ?? '') + '#' + String(source?.subdir ?? '');
+  }
+
+  /** Every branch hint on disk, or nothing when the file is absent or unreadable. */
+  async branchHints() {
+    try {
+      const doc = JSON.parse(await readFile(join(this.dir, BRANCH_HINTS), 'utf8'));
+      return doc !== null && typeof doc === 'object' && !Array.isArray(doc) ? doc : {};
+    } catch { return {}; }
+  }
+
+  /**
+   * The branch a bundle was last switched from, kept so the list can follow it after the spec was
+   * pinned to a commit and lost the ref. The resolver only walks branches the remote still has, so
+   * a stale hint costs one lookup and nothing else.
+   * @param {{ origin?: string, subdir?: string | null }} source
+   * @returns {Promise<string | undefined>}
+   */
+  async branchHint(source) {
+    const branch = (await this.branchHints())[this.hintKey(source)];
+    return typeof branch === 'string' && branch !== '' ? branch : undefined;
+  }
+
+  /**
+   * Remember the branch one switch came from. A read-only cache must never fail a switch, so a
+   * write error is swallowed: the hint only feeds the next listing.
+   * @param {{ origin?: string, subdir?: string | null }} source
+   * @param {string} branch
+   */
+  async setBranchHint(source, branch) {
+    if (typeof branch !== 'string' || branch === '') return;
+    const hints = await this.branchHints();
+    hints[this.hintKey(source)] = branch;
+    const kept = Object.fromEntries(Object.entries(hints).slice(-BRANCH_HINT_LIMIT));
+    try {
+      await mkdir(this.dir, { recursive: true });
+      await writeFile(join(this.dir, BRANCH_HINTS), JSON.stringify(kept, undefined, 2) + '\n', 'utf8');
+    } catch { /* the hint is an optimisation, never a fact the profile depends on */ }
   }
 
   /**
@@ -346,6 +396,41 @@ export class RepositoryCache {
       try { await rm(entry.path, { recursive: true, force: true }); total -= entry.bytes; } catch { /* in use */ }
     }
     this.logger?.warn?.('git-versions: cache trimmed to ' + String(total) + ' bytes');
+  }
+
+  /**
+   * What the cache holds on disk, for the maintenance row: the directory itself, how many bare
+   * repositories sit in it, their total size, and the configured budget they are evicted against.
+   * A directory that does not exist yet reads as empty rather than as an error.
+   * @returns {Promise<{ dir: string, bytes: number, repositories: number, maxBytes: number }>}
+   */
+  async stats() {
+    this.applyConfig();
+    const stats = { dir: this.dir, bytes: 0, repositories: 0, maxBytes: this.maxBytes };
+    let entries;
+    try { entries = await readdir(this.dir, { withFileTypes: true }); } catch { return stats; }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      stats.repositories += 1;
+      stats.bytes += await directoryBytes(join(this.dir, entry.name));
+    }
+    return stats;
+  }
+
+  /**
+   * Show the cache directory in the platform file manager. This is the maintenance row's own
+   * button behind the page token; nothing inside the directory is opened or executed.
+   * @returns {Promise<string>} the directory that was opened
+   */
+  async openDirectory() {
+    await mkdir(this.dir, { recursive: true });
+    const command = process.platform === 'win32' ? 'explorer.exe'
+      : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    const child = spawn(command, [this.dir], { detached: true, stdio: 'ignore', windowsHide: true });
+    // A file manager that cannot start must not turn a click into an unhandled ChildProcess error.
+    child.on('error', error => { this.logger?.warn?.('git-versions: could not open the cache: ' + String(error?.message ?? error)); });
+    child.unref();
+    return this.dir;
   }
 
   /** Drop every cached repository, as a maintenance action offers. */

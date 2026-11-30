@@ -11,7 +11,7 @@ From the repository: **Settings → Plugins → Add plugin**, and paste `git+htt
 ## Where it appears
 
 - **Settings → Plugins → Git versions**: every Git-sourced bundle with its installed version and commit; check one or all, unfold a version list, switch from it.
-- **Bundle detail page → Git versions section**: shown only for a bundle that came from Git; same data as the tab.
+- **Bundle detail page → Git versions section**: shown only for a bundle that came from Git; same data as the tab, styled like the page's own version card: one row for the installed version and commit, unfolding the versions to switch to.
 - An empty tab means the profile has no Git dependency. Registry versions stay in the plugin page section that already lists them.
 
 ## Where versions come from
@@ -19,10 +19,14 @@ From the repository: **Settings → Plugins → Add plugin**, and paste `git+htt
 1. `git ls-remote` reads tags and heads; tag names are filtered by semantic version first.
 2. Each candidate tag is fetched at depth 1 and its `package.json` is read: the manifest `version` is displayed, and the tag name only orders the list.
 3. A tag name that disagrees with the manifest is displayed by the manifest and marked as mismatched.
-4. A repository without semantic tags falls back to walking the default branch and collapsing on manifest version changes.
-5. Two commits of one version collapse to the one with the newer commit date.
+4. A repository without semantic tags falls back to walking branches and collapsing on manifest version changes. The branches read are the default branch, a branch the saved spec names (`#playground`), the branch a switch last came from, and any branch whose tip is the installed commit; at most four.
+5. Two commits of one version collapse to the one with the newer commit date, unless that version is the installed one, in which case the installed commit is the row. A commit that is both tagged and on a walked branch is listed once, as its tag.
 
-Bare repositories live under `<DSH_HOME>/cache/git-versions/<sha1 of the url>`, evicted least-recently-used first within a 512 MiB budget. `ls-remote` answers are cached for five minutes per process.
+Bare repositories live under `<DSH_HOME>/cache/git-versions/<sha1 of the url>`, evicted least-recently-used first within a 512 MiB budget. `ls-remote` answers are cached for five minutes per process. The branch a switch came from is remembered in `branches.json` beside them; it is only a hint, and clearing the cache resets it. The tab ends with a cache row: the folder, its size, the repository count and the configured limit, plus **Open cache folder** and **Clear cache**. Clearing removes the repositories together with the in-process version cache, so the next check reads the remote again.
+
+## Network and proxies
+
+Every remote read runs through a `git` child process this plugin starts, and that child keeps the caller's `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case), so a machine that reaches GitHub only through an environment proxy behaves like the Host's own plugin install. A proxy set in git configuration (`git config --global http.proxy`) works as well. `timeoutMs` bounds each command.
 
 ## What a switch does
 

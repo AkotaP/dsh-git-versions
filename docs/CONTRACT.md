@@ -86,6 +86,8 @@
   "subdir": null,
   "fetchedAt": 1764316800000,
   "hasTags": true,
+  "defaultBranch": "main",
+  "branches": ["main"],
   "installedVersion": "0.9.1",
   "installedCommit": "5841b1987c3967998818764c9d4238add5f3aa7c",
   "versions": [GitVersion],
@@ -101,6 +103,7 @@
   "version": "0.9.1",
   "commit": "5841b1987c3967998818764c9d4238add5f3aa7c",
   "ref": "v0.9.1",
+  "branch": null,
   "channel": "stable",
   "publishedAt": 1759363200000,
   "manifestVersion": "0.9.1",
@@ -111,7 +114,9 @@
 }
 ```
 
-- `channel`：`stable` | `prerelease` | `branch`。默认只返回 `stable`；`includePrerelease=1` 时连同 `prerelease`。`branch` 只在仓库没有任何 semver 标签时作为退化结果返回。
+- `channel`：`stable` | `prerelease` | `branch`。默认只返回 `stable`；`includePrerelease=1` 时连同 `prerelease`。`branch` 是分支提交：仓库没有 semver 标签时是退化结果；此外保存的规格点名了分支（如 `#playground`）、切换记住过该分支、或已装 commit 正好是某分支尖端时，也会返回对应分支的行。
+- `ref` 只给 tag 名，分支行该字段为 undefined；分支行的分支名在 `branch`，tag 行的 `branch` 为 null。
+- `defaultBranch` 是远端的默认分支；`branches` 是这次实际读的分支（按优先级排列，最多 4 条，最后一条总是默认分支）。
 - `compatible` 为 `false` 时允许切换，但必须带 `acceptRisk: true`。`unknown: true` 表示本机无法判定（例如清单读不出），UI 按“未知”显示，不当作不兼容。
 - `omitted` 是因 `maxVersions` 截断而未列出的数量。
 - `failure` 为 `{ "kind": "network" | "denied" | "git-unavailable" | "timeout" | "too-large" | "unknown", "message": string }` 或 `null`；非空时 `versions` 仍可能是部分结果。
@@ -169,13 +174,30 @@ SSE。事件名 `message`，`data` 为 JSON，`type` 字段区分：
 
 连接建立时先发 `{ "type": "ready" }`，每 15 秒发一次注释行 `: ping`。客户端断线后按 1s、2s、5s 退避重连。
 
+### 3.8 `GET /git-versions/cache`
+
+缓存目录的现状（只读）：
+
+```json
+{ "dir": "<DSH_HOME>/cache/git-versions", "bytes": 12345678, "repositories": 4, "maxBytes": 536870912 }
+```
+
+### 3.9 `POST /git-versions/cache/clear`
+
+删掉缓存目录下的全部裸仓库，并丢弃进程内的标签缓存；返回清理后的同一份统计。
+
+### 3.10 `POST /git-versions/cache/open`
+
+用平台文件管理器打开缓存目录（目录不存在时先创建），返回 `{ "opened": "<目录>" }`。三个缓存路由与其余业务路由一样要求令牌头，因此只有本插件的页面能触发。
+
 ## 4. 宿主模块接口
 
 ### 4.1 `src/spec.js`
 
 ```js
 parseGitSource(spec) -> GitSource | undefined
-// GitSource = { spec, origin, url, sshUrl, subdir, pinned, transport: 'https' | 'ssh' | 'file' }
+// GitSource = { spec, origin, url, sshUrl, subdir, pinned, ref, transport: 'https' | 'ssh' | 'file' }
+// ref 是规格 fragment 里点名的分支或 tag；是完整 commit 或 semver: 范围时为 undefined
 pinnedSpec(source, commit) -> string
 isSemverTag(name) -> { version, prerelease } | undefined
 stripUserInfo(text) -> string
@@ -202,7 +224,9 @@ class RepositoryCache {
   async readFile(source, commit, path, { signal }) -> { text, truncated }
   async commitDate(source, commit) -> number | undefined
   async recentCommits(source, ref, limit) -> [{ commit, date }]
-  async sweep()
+  async stats() -> { dir, bytes, repositories, maxBytes }
+  async openDirectory() -> string
+  async clear()
 }
 ```
 
@@ -217,6 +241,7 @@ class VersionResolver {
   constructor({ repository, runtimeVersion, config, logger })
   async list(source, options) -> VersionList
   async resolveCommit(source, { version, signal }) -> string | undefined
+  async rememberBranch(source, branch) -> void    // 记住切换来源的分支，供下一次列表继续读
 }
 ```
 

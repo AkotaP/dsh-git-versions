@@ -199,6 +199,9 @@ export class SwitchExecutor {
       result.installed = true;
       result.ok = true;
       result.nextStep = installed.application === 'restart-required' ? 'restart-required' : null;
+      // The install pins a commit, which drops the ref from the spec; remember the branch so the
+      // next listing still offers it instead of falling back to the default branch alone.
+      if (typeof target.branch === 'string' && target.branch !== '') await this.versions.rememberBranch(source, target.branch);
       return result;
     }
 

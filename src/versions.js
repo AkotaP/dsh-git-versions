@@ -12,6 +12,8 @@ import { isSemverTag } from './spec.js';
 /** @typedef {{ version: string, commit: string, ref: string | undefined, channel: 'stable' | 'prerelease' | 'branch', publishedAt: number | undefined, manifestVersion: string | undefined, tagMismatch: boolean, compatibility: { compatible: boolean, unknown: boolean, runtimeVersion: string, requirements: Record<string, string> }, hasBuildScript: boolean, installed: boolean }} GitVersion */
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
+/** How many branches one listing walks: each costs a shallow fetch and a manifest read per commit. */
+const MAX_BRANCHES = 4;
 
 /** @param {string} version */
 export function parseSemver(version) {
@@ -258,7 +260,7 @@ export function hasBuildScript(manifest) {
 }
 
 /**
- * One remote's versions, cached by origin and pre-release preference for a short while.
+ * One remote's versions, cached by origin, pre-release preference and branch plan for a short while.
  */
 export class VersionResolver {
   /**
@@ -292,10 +294,61 @@ export class VersionResolver {
     return `${source.origin}#${source.subdir ?? ''}#${prerelease ? 'pre' : 'stable'}`;
   }
 
-  /**
-   * Drop every cached list, so an explicit refresh really goes to the remote.
-   */
+  /** Drop every cached list, so an explicit refresh really goes to the remote. */
   clear() { this.cache.clear(); this.refs.clear(); }
+
+  /**
+   * The empty list a failed read returns, in the same shape a successful one has.
+   * @param {any} source
+   * @param {{ installedVersion?: string, installedCommit?: string | null }} options
+   */
+  emptyList(source, options) {
+    return {
+      name: '', url: source.url, subdir: source.subdir ?? null,
+      fetchedAt: Date.now(), hasTags: false, defaultBranch: null, branches: [],
+      installedVersion: options.installedVersion ?? null, installedCommit: options.installedCommit ?? null,
+      versions: [], omitted: 0, failure: null,
+    };
+  }
+
+  /**
+   * The branches one listing walks: the branch the saved spec installed from, the branch a switch
+   * last came from, any branch whose tip is the installed commit, and the remote's default branch.
+   * @param {any} source
+   * @param {ReturnType<typeof parseLsRemote>} refs
+   * @param {string | null | undefined} installedCommit
+   * @returns {Promise<{ defaultBranch: string, names: string[] }>}
+   */
+  async branchPlan(source, refs, installedCommit) {
+    const defaultBranch = refs.symref ?? 'main';
+    const heads = new Map(refs.branches.map(branch => [branch.name, branch.sha]));
+    /** @type {string[]} */
+    const names = [];
+    const add = name => {
+      if (typeof name !== 'string' || name === '' || !heads.has(name) || names.includes(name)) return;
+      if (names.length >= MAX_BRANCHES) return;
+      names.push(name);
+    };
+    add(source?.ref);
+    add(await this.repository.branchHint?.(source));
+    if (typeof installedCommit === 'string' && installedCommit !== '') {
+      for (const branch of refs.branches) if (branch.sha === installedCommit) add(branch.name);
+    }
+    // The default branch is planned even when the cap above already filled up: it is the line a
+    // repository without releases is expected to list.
+    if (heads.has(defaultBranch) && !names.includes(defaultBranch)) names.push(defaultBranch);
+    return { defaultBranch, names };
+  }
+
+  /**
+   * Keep the branch a switch came from, so the next listing still follows it once the spec is
+   * pinned to a commit and no longer carries the ref.
+   * @param {any} source
+   * @param {string | undefined} branch
+   */
+  async rememberBranch(source, branch) {
+    await this.repository.setBranchHint?.(source, branch);
+  }
 
   /**
    * @param {any} source
@@ -323,15 +376,6 @@ export class VersionResolver {
     const prerelease = options.includePrerelease === true || this.includePrerelease;
     const key = this.cacheKey(source, prerelease);
     const cached = this.cache.get(key);
-    const fresh = cached !== undefined && Date.now() - cached.at < this.indexTtlMs;
-    if (cached !== undefined && fresh && options.refresh !== true) {
-      return this.markInstalled(cached.list, options);
-    }
-    const base = {
-      name: '', url: source.url, subdir: source.subdir ?? null,
-      fetchedAt: Date.now(), hasTags: false, installedVersion: options.installedVersion ?? null,
-      installedCommit: options.installedCommit ?? null, versions: [], omitted: 0, failure: null,
-    };
     let refs;
     try {
       if (options.refresh === true) this.refs.delete(source.origin);
@@ -342,8 +386,20 @@ export class VersionResolver {
         : { kind: 'unknown', message: error instanceof Error ? error.message : String(error) };
       // A failed refresh keeps the previous list visible instead of blanking the page.
       if (cached !== undefined) return this.markInstalled({ ...cached.list, failure, fetchedAt: Date.now() }, options);
-      return { ...base, failure };
+      return { ...this.emptyList(source, options), failure };
     }
+    // A listing follows branches, not only the repository, so the cache entry records the branch
+    // plan it was built from: when the spec names another branch, that branch is read at once.
+    const plan = await this.branchPlan(source, refs, options.installedCommit);
+    const signature = plan.names.join('|') + '#' + String(options.installedCommit ?? '');
+    const fresh = cached !== undefined && cached.signature === signature && Date.now() - cached.at < this.indexTtlMs;
+    if (cached !== undefined && fresh && options.refresh !== true) {
+      return this.markInstalled(cached.list, options);
+    }
+    const base = {
+      ...this.emptyList(source, options),
+      fetchedAt: Date.now(), defaultBranch: plan.defaultBranch, branches: plan.names,
+    };
     const tagCandidates = refs.tags
       .map(tag => ({ ...tag, semver: isSemverTag(tag.name) }))
       .filter(tag => tag.semver !== undefined)
@@ -352,15 +408,28 @@ export class VersionResolver {
     base.hasTags = refs.tags.some(tag => isSemverTag(tag.name) !== undefined);
     /** @type {any[]} */
     let versions = [];
+    let omitted = 0;
     if (tagCandidates.length > 0) {
       versions = await this.verifyTags(source, tagCandidates.slice(0, this.maxVersions), options);
-      base.omitted = Math.max(0, tagCandidates.length - this.maxVersions);
-    } else {
-      const branch = refs.symref ?? 'main';
-      versions = await this.verifyBranch(source, branch, options);
+      omitted = Math.max(0, tagCandidates.length - this.maxVersions);
     }
+    // A release tag is what a tag-carrying repository lists, and its default branch would only
+    // repeat points already covered, so that branch is walked only for a repository without
+    // releases. A branch the spec names, or the one a switch came from, is always worth reading.
+    const walk = base.hasTags ? plan.names.filter(name => name !== plan.defaultBranch) : plan.names;
+    for (const branch of walk) {
+      for (const row of await this.verifyBranch(source, branch, options)) {
+        if (versions.some(version => version.commit === row.commit)) continue;
+        versions.push(row);
+      }
+    }
+    if (versions.length > this.maxVersions) {
+      omitted += versions.length - this.maxVersions;
+      versions = versions.slice(0, this.maxVersions);
+    }
+    base.omitted = omitted;
     base.versions = versions;
-    this.cache.set(key, { at: Date.now(), list: base });
+    this.cache.set(key, { at: Date.now(), list: base, signature });
     return this.markInstalled(base, options);
   }
 
@@ -419,14 +488,21 @@ export class VersionResolver {
     for (const entry of commits) {
       try {
         const row = await this.rowFor(source, entry.commit, undefined, undefined, options);
-        rows.push({ ...row, channel: 'branch', publishedAt: entry.date });
+        rows.push({ ...row, channel: 'branch', branch, publishedAt: entry.date });
       } catch (error) {
         this.logger?.warn?.(`git-versions: unreadable manifest at ${entry.commit}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    // Walking newest to oldest, the first commit of a version is the one to offer.
-    const seen = new Set();
-    return rows.filter(row => { if (seen.has(row.version)) return false; seen.add(row.version); return true; });
+    // Walking newest to oldest, the first commit of a version is the one to offer; the installed
+    // commit wins over it, so the row the page marks as current is the one the profile runs.
+    /** @type {Map<string, any>} */
+    const kept = new Map();
+    for (const row of rows) {
+      const current = kept.get(row.version);
+      if (current === undefined) { kept.set(row.version, row); continue; }
+      if (row.commit === options.installedCommit && current.commit !== options.installedCommit) kept.set(row.version, row);
+    }
+    return [...kept.values()];
   }
 
   /**

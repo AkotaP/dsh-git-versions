@@ -183,6 +183,28 @@ async function buildNoTags(root) {
   return describeRepo('no-tags', dir, { branch: 'main', versionCommits, tags: {} });
 }
 
+/**
+ * 侧分支仓库：main 上有 1.0.0 -> 1.1.0，playground 从 1.0.0 岔出去，带两个独有的版本。
+ * 没有 tag，用来验证安装规格点名分支时列表要跟着那条分支，而不只是默认分支。
+ */
+async function buildSideBranch(root) {
+  const dir = await initRepo(root, 'side-branch');
+  const name = 'fixture-side-branch';
+  const versionCommits = {};
+  versionCommits['1.0.0'] = await commitManifest(dir, { name, version: '1.0.0' }, 40, 'main 1.0.0');
+  versionCommits['1.1.0'] = await commitManifest(dir, { name, version: '1.1.0' }, 41, 'main 1.1.0');
+  gitIn(dir, ['checkout', '--quiet', '-b', 'playground', versionCommits['1.0.0']]);
+  versionCommits['1.2.0-playground.1'] = await commitManifest(dir, { name, version: '1.2.0-playground.1' }, 42, 'playground 1.2.0-playground.1');
+  versionCommits['1.2.1-playground.2'] = await commitManifest(dir, { name, version: '1.2.1-playground.2' }, 43, 'playground 1.2.1-playground.2');
+  // 同一个版本再提交一次：列表默认保留较新的 commit，只有已装的那一个才应该被顶上来。
+  const repeated = await commitManifest(dir, { name, version: '1.2.1-playground.2' }, 44, 'playground 1.2.1-playground.2 follow-up', { 'NOTE.md': 'follow-up\n' });
+  gitIn(dir, ['checkout', '--quiet', 'main']);
+  return describeRepo('side-branch', dir, {
+    branch: 'main', sideBranch: 'playground', versionCommits, tags: {},
+    sameVersion: { version: '1.2.1-playground.2', older: versionCommits['1.2.1-playground.2'], newer: repeated },
+  });
+}
+
 /** monorepo：包在 packages/alpha/，仓库根没有 package.json，subdir 必须被真的用上。 */
 async function buildMonorepo(root) {
   const dir = await initRepo(root, 'monorepo');
@@ -235,7 +257,8 @@ export async function makeFixtures() {
     const noTags = await buildNoTags(root);
     const monorepo = await buildMonorepo(root);
     const trunkDefault = await buildTrunkDefault(root);
-    return { root, cacheDir: path.join(root, 'cache'), repos: { releases, noTags, monorepo, trunkDefault } };
+    const sideBranch = await buildSideBranch(root);
+    return { root, cacheDir: path.join(root, 'cache'), repos: { releases, noTags, monorepo, trunkDefault, sideBranch } };
   } catch (error) {
     await rm(root, { recursive: true, force: true }).catch(() => {});
     throw error;
@@ -246,10 +269,11 @@ export async function makeFixtures() {
  * 把一个夹具仓库包成 parseGitSource 形状的来源。本地路径不是 git 安装规格，所以 source 手工构造；
  * 只有 url 会被 RepositoryCache 真正使用（origin 只当缓存键）。
  * @param {ReturnType<typeof describeRepo>} repo
- * @param {{ subdir?: string }} [options]
+ * @param {{ subdir?: string, ref?: string }} [options]
  */
 export function sourceOf(repo, options = {}) {
   const subdir = options.subdir;
+  const ref = options.ref;
   return {
     spec: repo.path + (subdir === undefined ? '' : '#path:' + subdir),
     transport: 'https',
@@ -258,6 +282,7 @@ export function sourceOf(repo, options = {}) {
     sshUrl: undefined,
     subdir,
     pinned: undefined,
+    ref,
   };
 }
 

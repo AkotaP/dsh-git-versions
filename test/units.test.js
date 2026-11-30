@@ -8,6 +8,7 @@ import {
   collapseVersions, compareSemver, compatibilityOf, hasBuildScript, parseLsRemote,
   rangeIsReadable, satisfiesRange,
 } from '../src/versions.js';
+import { gitEnv } from '../src/git.js';
 
 // 这些用例只碰纯函数：不启动 git，也不读写磁盘，因此跑得越快越好、越不依赖环境越好。
 
@@ -100,6 +101,11 @@ test('parseGitSource 读出 pinned commit 与 path: 子目录', () => {
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#abc123').pinned, undefined);
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#path:/pkg/').subdir, 'pkg');
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#path:').subdir, undefined);
+  // 非 commit 的 fragment 是 pnpm 装的那条分支或 tag：版本列表要跟着读，而不是只看默认分支
+  assert.equal(parseGitSource('github:owner/repo#playground').ref, 'playground');
+  assert.equal(parseGitSource('github:owner/repo#playground').pinned, undefined);
+  assert.equal(parseGitSource('git+https://github.com/owner/repo.git#semver:^1.0.0').ref, undefined, 'semver 范围不是分支');
+  assert.equal(parseGitSource('git+https://github.com/owner/repo.git#' + sha).ref, undefined, '钉死 commit 时不猜分支');
 });
 
 test('pinnedSpec 在原来的地址上追加 commit 与 path:', () => {
@@ -118,6 +124,22 @@ test('pinnedSpec 在原来的地址上追加 commit 与 path:', () => {
     'ssh://git@github.com/owner/repo.git#' + sha,
     'ssh 来源不能再加 git+ 前缀',
   );
+});
+
+test('gitEnv 保留代理变量，剥掉 GIT_* 覆盖与无关变量', () => {
+  const env = gitEnv({
+    PATH: '/usr/bin', HOME: '/home/u',
+    HTTPS_PROXY: 'http://127.0.0.1:7890', http_proxy: 'http://127.0.0.1:7890',
+    NO_PROXY: 'localhost,127.0.0.1',
+    GIT_DIR: '/tmp/repo', GIT_TERMINAL_PROMPT: '1',
+    DEPLOY_TOKEN: 'secret',
+  });
+  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:7890', '代理是用户自己的网络设置，必须原样传给 git 子进程');
+  assert.equal(env.http_proxy, 'http://127.0.0.1:7890', '小写写法同样保留');
+  assert.equal(env.NO_PROXY, 'localhost,127.0.0.1');
+  assert.equal(env.GIT_TERMINAL_PROMPT, '0', '交互提示仍然关闭');
+  assert.equal(env.GIT_DIR, undefined, '调用方给的 GIT_* 覆盖不进 git 子进程');
+  assert.equal(env.DEPLOY_TOKEN, undefined, '无关变量不进入 git 子进程');
 });
 
 test('stripUserInfo 只剥 http(s) 的凭据，不动 scp 形态', () => {

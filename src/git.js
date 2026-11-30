@@ -12,6 +12,12 @@ const ENV_KEEP = [
   'TEMP', 'TMP', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'COMMONPROGRAMFILES',
   'LANG', 'LC_ALL', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'OS',
   'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'SSH_AUTH_SOCK', 'GIT_SSH', 'GIT_SSH_COMMAND',
+  // A proxy is the user's own network setup, not an override of what this process does: a machine
+  // that reaches GitHub only through HTTP(S)_PROXY must hand the same variables to the git child,
+  // or every read here fails while the Host's own install (which inherits the full environment,
+  // and honours the same variables) succeeds.
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'FTP_PROXY',
+  'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'ftp_proxy',
 ];
 
 /**
