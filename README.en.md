@@ -8,7 +8,7 @@ A DSH plugin for managing the versions of plugins installed from Git: list a rep
 
 - A **Git plugin versions** tab listing every Git-sourced bundle in the current profile with its installed version and commit, and the versions its repository offers (semantic tags, or branch commits collapsed by manifest version). A branch the install spec names (such as `#playground`) and the branch a switch came from are followed too, instead of only the default branch; each row has its own **Recheck** that bypasses the short-lived cache, and the version list has a branch switcher (automatic or one named branch) that keeps another branch reachable after a switch pinned the spec.
 - A bundle detail section, shown only for a bundle that came from Git and styled like the page’s own version card (the installed version in one row, unfolding the versions to switch to).
-- Cache maintenance: the tab shows the cache folder, its size and the repository count, with open-folder and clear actions; version lists are persisted, so a restarted Host does not reset every row to “not checked yet”.
+- Cache maintenance: the tab shows the cache folder, its size and the repository count, with open-folder and clear actions; version lists are persisted, so a restarted Host paints the last result first and refreshes behind it instead of resetting every row to “not checked yet”.
 - Self-update notice: switching the plugin itself shows a progress dialog styled like the confirmation, and the UI returns once the install finishes.
 - Switching with an explicit confirmation, a downtime notice, a compatibility risk checkbox, per-item build-script approval, and automatic rollback on failure.
 - A read-only agent tool, `git_plugin_versions`.
@@ -19,14 +19,16 @@ Full reference: [docs/DETAIL.en.md](docs/DETAIL.en.md).
 
 Repository: [github.com/AkotaP/dsh-git-versions](https://github.com/AkotaP/dsh-git-versions). The package is a standard DSH bundle (`dsh.bundle.patch` + `dsh.client`); install it from the repository in any of these ways:
 
-1. **Settings → Plugins → Add plugin**, paste `git+https://github.com/AkotaP/dsh-git-versions` (the shorthand `github:AkotaP/dsh-git-versions` works too).
+1. **Settings → Plugins → Add plugin**, paste the repository address: `https://github.com/AkotaP/dsh-git-versions`. The shorthand `github:AkotaP/dsh-git-versions` and the `git+https://…` form work just as well.
 2. With the plugin management tool mounted, pass the same spec as `install_bundle`'s `target`.
 3. **By hand**: put
-   `"dsh-git-versions": "git+https://github.com/AkotaP/dsh-git-versions"`
+   `"dsh-git-versions": "github:AkotaP/dsh-git-versions"` (the `git+https://…` form works too)
    into the profile `dependencies`, add the name to `dsh.profile.bundles`, then run `pnpm install` in the profile directory.
 4. For local development, `"dsh-git-versions": "link:<this directory>"` still works.
 
-Pin a commit with `git+https://github.com/AkotaP/dsh-git-versions#<40-character commit>`; the plugin itself recognises and manages that pinned form.
+Pin a commit with `https://github.com/AkotaP/dsh-git-versions#<40-character commit>` (the `git+https://…` prefix works too); the plugin itself recognises and manages that pinned form.
+
+For GitHub, GitLab and Bitbucket a plain `https://` address is enough: pnpm stores it as the `github:…` shorthand. On a self-hosted Git server keep the `git+https://` prefix so pnpm knows it is a Git repository.
 
 `engines.dsh` requires `>=0.2.3-alpha.2`.
 

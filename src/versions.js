@@ -386,6 +386,27 @@ export class VersionResolver {
   }
 
   /**
+   * The last list read for one source and branch, whatever its age, so the page can paint what it
+   * already knows while a fresh read runs. Memory first, then the persisted file; undefined when
+   * this profile has never read that repository (or that branch).
+   * @param {any} source
+   * @param {{ includePrerelease?: boolean, branch?: string, installedVersion?: string, installedCommit?: string | null }} [options]
+   * @returns {Promise<any | undefined>}
+   */
+  async cached(source, options = {}) {
+    this.applyConfig();
+    const prerelease = options.includePrerelease === true || this.includePrerelease;
+    const requested = typeof options.branch === 'string' && options.branch !== '' ? options.branch : undefined;
+    const hint = await this.repository.branchHint?.(source);
+    const key = this.cacheKey(source, prerelease, hint, options.installedCommit, requested);
+    const memory = this.cache.get(key);
+    if (memory !== undefined) return this.markInstalled(memory.list, options);
+    const stored = await this.repository.readListCache?.(key);
+    if (stored === undefined) return undefined;
+    return this.markInstalled({ ...stored.list, cachedAt: stored.at }, options);
+  }
+
+  /**
    * The versions one repository offers.
    * @param {any} source
    * @param {{ refresh?: boolean, includePrerelease?: boolean, signal?: AbortSignal, installedVersion?: string, installedCommit?: string | null }} [options]
@@ -572,6 +593,25 @@ export class VersionResolver {
       hasBuildScript: manifest === undefined ? false : hasBuildScript(manifest),
       installed: false,
     };
+  }
+
+  /**
+   * One version row read straight from a commit the page already showed. A switch uses it when its
+   * fresh list no longer holds that commit (the page read another branch, or the commit left a
+   * shallow window): the commit is fetched by id and its manifest read, so compatibility and build
+   * scripts are still checked before anything is removed.
+   * @param {any} source
+   * @param {string} commit
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<any | undefined>}
+   */
+  async rowForCommit(source, commit, options = {}) {
+    if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/i.test(commit)) return undefined;
+    const sha = commit.toLowerCase();
+    const fetched = await this.repository.fetchCommit(source, sha, { signal: options.signal });
+    if (fetched !== true) return undefined;
+    const row = await this.rowFor(source, sha, undefined, undefined, options);
+    return { ...row, channel: 'branch' };
   }
 
   /**

@@ -8,7 +8,7 @@ DSH 插件：管理从 Git 安装的插件版本。Host 自带的更新只能把
 
 - 「Git 插件版本」标签页：列出当前 profile 的 Git 来源插件、已装版本与 commit、可用版本（语义化标签，或按清单版本折叠的分支提交）。安装规格点名的分支（如 `#playground`）和切换记住的分支会被一并跟随，不再只看默认分支；每行可单独「重新检查」，忽略短缓存；版本列表上方可切换要读取的分支（自动跟随 / 指定分支），切到 main 后也能读回 playground。
 - 插件详情页区块：只在当前包来自 Git 时出现，卡片样式与插件页自己的版本卡片一致（当前版本一行，点开即可切换）。
-- 缓存维护：标签页底部显示缓存目录、占用与仓库数，可直接打开目录或一键清理；版本列表会落盘，宿主重启后不会全部显示「尚未检查」。
+- 缓存维护：标签页底部显示缓存目录、占用与仓库数，可直接打开目录或一键清理；版本列表会落盘，宿主重启后不会先空着——先显示上次结果，再后台刷新。
 - 自更新提示：切换本插件自己时，显示与确认弹窗同款的进度对话框，安装完成后界面自动恢复。
 - 切换：确认弹窗写清源与目标、离线提示、兼容性风险确认、构建脚本逐项批准；失败自动回滚。
 - 只读 Agent 工具 `git_plugin_versions`。
@@ -19,14 +19,16 @@ DSH 插件：管理从 Git 安装的插件版本。Host 自带的更新只能把
 
 仓库：[github.com/AkotaP/dsh-git-versions](https://github.com/AkotaP/dsh-git-versions)。本包是标准 DSH bundle（`dsh.bundle.patch` + `dsh.client`），从仓库安装有以下方式：
 
-1. **设置 → 插件 → 添加插件**，粘贴 `git+https://github.com/AkotaP/dsh-git-versions`（也接受简写 `github:AkotaP/dsh-git-versions`）。
+1. **设置 → 插件 → 添加插件**，粘贴仓库地址即可：`https://github.com/AkotaP/dsh-git-versions`。`github:AkotaP/dsh-git-versions` 简写和 `git+https://…` 写法同样有效。
 2. 有插件管理工具时，`install_bundle` 的 `target` 传同一个 spec。
 3. **手工**：profile `package.json` 的 `dependencies` 写
-   `"dsh-git-versions": "git+https://github.com/AkotaP/dsh-git-versions"`，
+   `"dsh-git-versions": "github:AkotaP/dsh-git-versions"`（`git+https://…` 也行），
    `dsh.profile.bundles` 加入 `"dsh-git-versions"`，再在 profile 目录执行 `pnpm install`。
 4. 本地开发仍可用 `"dsh-git-versions": "link:<本目录>"`。
 
-固定到某个提交：`git+https://github.com/AkotaP/dsh-git-versions#<40 位 commit>`（本插件自己也能识别并管理这种固定到提交的来源）。
+固定到某个提交：`https://github.com/AkotaP/dsh-git-versions#<40 位 commit>`（`git+https://…` 前缀也认；本插件自己也能识别并管理这种固定到提交的来源）。
+
+GitHub / GitLab / Bitbucket 这类站点直接写 `https://` 地址就行，pnpm 会自动保存成 `github:…` 这类简写；自建的 Git 服务建议保留 `git+https://` 前缀，明确告诉 pnpm 那是 Git 仓库。
 
 `engines.dsh` 要求 `>=0.2.3-alpha.2`。
 

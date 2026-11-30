@@ -78,7 +78,7 @@
 
 无令牌也可读，仅限回环。返回 `{ "loaded": true, "profile": string | null, "dshVersion": string | null, "rows": number, "config": { "service": boolean, "found": boolean, "revision": number | null } }`，用于确认宿主半已加载、settings 是否已把本插件的行投影成可编辑表单。不泄漏包名、版本内容或配置值。
 
-### 3.4 `GET /git-versions/versions?name=<pkg>[&refresh=1][&includePrerelease=1][&branch=<分支>]`
+### 3.4 `GET /git-versions/versions?name=<pkg>[&refresh=1][&includePrerelease=1][&branch=<分支>][&stale=1]`
 
 返回 `VersionList`：
 
@@ -124,6 +124,7 @@
 - `defaultBranch` 是远端的默认分支；`branches` 是这次实际读的分支（按优先级排列，最多 4 条，最后一条总是默认分支）。
 - `heads` 是远端全部分支名（默认分支在前），界面据此画分支选择器；`requestedBranch` 是 `branch` 参数真的生效时的分支名，否则为 `null`。
 - 带 `branch=<分支>` 时只读这一条分支（不存在则退回自动计划）：切换把规格固定成提交之后，界面靠它读回别的分支。
+- 带 `stale=1` 时只读缓存、不碰远端：内存或 `lists.json` 里的最后一次列表，**无视 TTL**；一条缓存都没有时返回 404。界面先用它把行画出来（带读取中的转圈），再按 TTL 正常刷新。
 - `compatible` 为 `false` 时允许切换，但必须带 `acceptRisk: true`。`unknown: true` 表示本机无法判定（例如清单读不出），UI 按“未知”显示，不当作不兼容。
 - `omitted` 是因 `maxVersions` 截断而未列出的数量。
 - `failure` 为 `{ "kind": "network" | "denied" | "git-unavailable" | "timeout" | "too-large" | "unknown", "message": string }` 或 `null`；非空时 `versions` 仍可能是部分结果。
@@ -133,10 +134,12 @@
 请求体：
 
 ```json
-{ "name": "graph-memory", "version": "0.9.0", "commit": "<40 位 sha>", "acceptRisk": false, "approvedBuilds": [], "requestId": "uuid" }
+{ "name": "graph-memory", "version": "0.9.0", "commit": "<40 位 sha>", "branch": "playground", "acceptRisk": false, "approvedBuilds": [], "requestId": "uuid" }
 ```
 
 `commit` 可选但推荐：省略时由宿主按 `name` 与 `version` 重新解析一次版本列表取对应 commit。
+
+`branch` 可选：界面把该行所在的分支传过来，宿主用它重新读列表。即使不带，宿主在列表里找不到这个 commit 时也会**直接按 commit 取回并读清单**（兼容性与构建脚本照样检查），所以一个确实存在的提交不会因为列表只读了别的分支而被拒绝。
 
 返回 `SwitchResult`：
 

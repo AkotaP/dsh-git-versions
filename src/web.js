@@ -160,6 +160,19 @@ export function installWebControl(webServer, deps) {
         if (row === undefined) { sendJson(res, 404, { error: name + ' is not an installed Git bundle' }); return; }
         if (row.git === undefined) { sendJson(res, 409, { error: name + ' does not come from Git' }); return; }
         const branch = url.searchParams.get('branch');
+        // The page paints before it refreshes: this answers from memory or the persisted lists only,
+        // whatever their age, and 404 means nothing was ever read for this row.
+        if (url.searchParams.get('stale') === '1') {
+          const cached = await deps.versions.cached(row.git, {
+            includePrerelease: url.searchParams.get('includePrerelease') === '1',
+            ...branch === null || branch === '' ? {} : { branch },
+            installedVersion: row.version,
+            installedCommit: row.installedCommit,
+          });
+          if (cached === undefined) { sendJson(res, 404, { error: 'no cached list for ' + name }); return; }
+          sendJson(res, 200, { ...cached, name });
+          return;
+        }
         const list = await deps.versions.list(row.git, {
           refresh: url.searchParams.get('refresh') === '1',
           includePrerelease: url.searchParams.get('includePrerelease') === '1',
@@ -203,6 +216,7 @@ export function installWebControl(webServer, deps) {
         const result = await deps.switcher.switchBundle(row, {
           version,
           ...typeof body.commit === 'string' && body.commit !== '' ? { commit: body.commit } : {},
+          ...typeof body.branch === 'string' && body.branch !== '' ? { branch: body.branch } : {},
           acceptRisk: body.acceptRisk === true,
           approvedBuilds: Array.isArray(body.approvedBuilds) ? body.approvedBuilds.filter(item => typeof item === 'string') : [],
           requestId,

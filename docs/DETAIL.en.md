@@ -6,7 +6,7 @@ Lists the plugins in the current profile that were installed from Git, reads the
 
 ## Install
 
-From the repository: **Settings → Plugins → Add plugin**, and paste `git+https://github.com/AkotaP/dsh-git-versions` (the shorthand `github:AkotaP/dsh-git-versions` works too). The manual profile-dependency form and how to pin a commit are in the [README](../README.en.md#install).
+From the repository: **Settings → Plugins → Add plugin**, and paste `https://github.com/AkotaP/dsh-git-versions` (the `github:…` shorthand and the `git+https://…` form work too). The manual profile-dependency form and how to pin a commit are in the [README](../README.en.md#install).
 
 ## Where it appears
 
@@ -22,7 +22,7 @@ From the repository: **Settings → Plugins → Add plugin**, and paste `git+htt
 4. A repository without semantic tags falls back to walking branches and collapsing on manifest version changes. The branches read are the default branch, a branch the saved spec names (`#playground`), the branch a switch last came from, and any branch whose tip is the installed commit; at most four.
 5. Two commits of one version collapse to the one with the newer commit date, unless that version is the installed one, in which case the installed commit is the row. A commit that is both tagged and on a walked branch is listed once, as its tag.
 
-Bare repositories live under `<DSH_HOME>/cache/git-versions/<sha1 of the url>`, evicted least-recently-used first within a 512 MiB budget. `ls-remote` answers and version lists are cached in process for `indexTtlMs` (five minutes by default), and each list is also written to `lists.json` in the same directory: a restarted Host reuses it inside that window, and the tab reads every row automatically (memory or disk) instead of leaving it at “not checked yet”. The branch a switch came from is remembered in `branches.json` beside them; both are hints, and clearing the cache removes both. The tab ends with a cache row: the folder, its size, the repository count and the configured limit, plus **Open cache folder** and **Clear cache**. Clearing removes the repositories together with the in-process version cache, so the next check reads the remote again.
+Bare repositories live under `<DSH_HOME>/cache/git-versions/<sha1 of the url>`, evicted least-recently-used first within a 512 MiB budget. `ls-remote` answers and version lists are cached in process for `indexTtlMs` (five minutes by default), and each list is also written to `lists.json` in the same directory: a restarted Host reuses it inside that window. The tab paints each row from a `stale=1` read first (memory or disk, whatever the age) and then refreshes by TTL, so a restart never opens on an empty list: it shows the last result with a spinner until the fresh read lands. The branch a switch came from is remembered in `branches.json` beside them; both are hints, and clearing the cache removes both. The tab ends with a cache row: the folder, its size, the repository count and the configured limit, plus **Open cache folder** and **Clear cache**. Clearing removes the repositories together with the in-process version cache, so the next check reads the remote again.
 
 ## Network and proxies
 
@@ -30,7 +30,7 @@ Every remote read runs through a `git` child process this plugin starts, and tha
 
 ## What a switch does
 
-1. Resolve the target version to a full commit and read that commit manifest.
+1. Resolve the target version to a full commit and read that commit manifest (the page passes the branch the row came from; a commit the list no longer holds is fetched by id and read the same way).
 2. Judge DSH compatibility from the manifest; an incompatible target requires the risk checkbox in the UI.
 3. Record the installed version, commit and enablement as the rollback point.
 4. Remove the dependency through the plugin manager.

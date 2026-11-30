@@ -293,6 +293,38 @@ test('分支读取失败会作为 failure 报出来，而不是假装没有版�
   assert.deepEqual(list.versions, []);
 });
 
+test('cached 返回上一次的列表（可跨进程），供页面先画出来', async () => {
+  const dir = path.join(state.fixture.root, 'cache-stale');
+  const source = sourceOf(state.fixture.repos.releases);
+  const resolverA = new VersionResolver({
+    repository: new RepositoryCache({ dir, timeoutMs: 30000 }),
+    runtimeVersion: RUNTIME, config: { timeoutMs: 30000 },
+  });
+  assert.equal(await resolverA.cached(source, {}), undefined, '没读过之前没有可画的东西');
+  const list = await resolverA.list(source);
+  const painted = await resolverA.cached(source, {});
+  assert.deepEqual(painted.versions.map(row => row.version), list.versions.map(row => row.version));
+
+  // 模拟重启：内存为空，indexTtlMs 为 0 也照样从 lists.json 取回。
+  const resolverB = new VersionResolver({
+    repository: new RepositoryCache({ dir, timeoutMs: 30000 }),
+    runtimeVersion: RUNTIME, config: { timeoutMs: 30000, indexTtlMs: 0 },
+  });
+  const stale = await resolverB.cached(source, {});
+  assert.deepEqual(stale.versions.map(row => row.version), list.versions.map(row => row.version));
+});
+
+test('rowForCommit 直接按 commit 读出一行，供列表已不含该提交的切换使用', async () => {
+  const repo = state.fixture.repos.sideBranch;
+  const shared = repo.sameVersion;
+  const row = await state.resolver.rowForCommit(sourceOf(repo), shared.older);
+  assert.equal(row.commit, shared.older);
+  assert.equal(row.version, shared.version);
+  assert.equal(row.channel, 'branch');
+  assert.equal(row.ref, undefined);
+  assert.equal(await state.resolver.rowForCommit(sourceOf(repo), 'abc123'), undefined, '不是完整 commit 就不猜');
+});
+
 test('verifyManifests: false 时不读 package.json，版本退回 tag 名', async () => {
   const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-no-verify'), timeoutMs: 30000 });
   const resolver = new VersionResolver({

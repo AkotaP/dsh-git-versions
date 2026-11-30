@@ -63,7 +63,7 @@ export class SwitchExecutor {
   /**
    * Switch one bundle to one commit.
    * @param {any} row overview row: { name, git (parsed source), spec, version, installedCommit, enabled, removable }
-   * @param {{ version: string, commit?: string, acceptRisk?: boolean, approvedBuilds?: string[], requestId?: string, signal?: AbortSignal }} request
+   * @param {{ version: string, commit?: string, branch?: string, acceptRisk?: boolean, approvedBuilds?: string[], requestId?: string, signal?: AbortSignal }} request
    * @returns {Promise<SwitchResult>}
    */
   async switchBundle(row, request) {
@@ -85,15 +85,19 @@ export class SwitchExecutor {
       return result;
     }
 
-    // 1. Resolve and read the target before anything is touched.
+    // 1. Resolve and read the target before anything is touched. The branch the page had selected
+    // is passed through: the automatic plan may no longer include it, and matching a commit against
+    // a list that never read that branch fails for a version the page clearly showed.
     const source = row.git;
     let commit = request.commit;
+    const listOptions = {
+      signal: request.signal, installedVersion: row.version, installedCommit: row.installedCommit,
+      ...typeof request.branch === 'string' && request.branch !== '' ? { branch: request.branch } : {},
+    };
     /** @type {any} */
     let list;
     try {
-      list = await this.versions.list(source, {
-        signal: request.signal, installedVersion: row.version, installedCommit: row.installedCommit,
-      });
+      list = await this.versions.list(source, listOptions);
     } catch (error) {
       result.error = { code: 'version-list-failed', message: messageOf(error) };
       return result;
@@ -102,12 +106,19 @@ export class SwitchExecutor {
     let target = list.versions.find(matches);
     if (target === undefined) {
       try {
-        list = await this.versions.list(source, { signal: request.signal, refresh: true });
+        list = await this.versions.list(source, { ...listOptions, refresh: true });
       } catch (error) {
         result.error = { code: 'version-list-failed', message: messageOf(error) };
         return result;
       }
       target = list.versions.find(matches);
+    }
+    // A commit the page showed may sit outside the fresh list (another branch was read, or it left
+    // the shallow window): fetch the commit by id and read its manifest instead of refusing it.
+    if (target === undefined && commit !== undefined) {
+      try {
+        target = await this.versions.rowForCommit(source, commit, { signal: request.signal });
+      } catch { target = undefined; }
     }
     if (target === undefined) {
       result.error = { code: 'unknown-version', message: 'no version ' + request.version + ' is offered by ' + source.origin };
@@ -201,7 +212,8 @@ export class SwitchExecutor {
       result.nextStep = installed.application === 'restart-required' ? 'restart-required' : null;
       // The install pins a commit, which drops the ref from the spec; remember the branch so the
       // next listing still offers it instead of falling back to the default branch alone.
-      if (typeof target.branch === 'string' && target.branch !== '') await this.versions.rememberBranch(source, target.branch);
+      const branch = typeof target.branch === 'string' && target.branch !== '' ? target.branch : request.branch;
+      if (typeof branch === 'string' && branch !== '') await this.versions.rememberBranch(source, branch);
       return result;
     }
 

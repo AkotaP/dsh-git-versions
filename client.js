@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
         'branch.default': ['{name}（默认）', '{name} (default)'],
         'aria.branchOf': ['选择 {name} 要读取的分支', 'Choose the branch to read for {name}'],
         'cache.error': ['缓存操作失败：{reason}', 'Cache operation failed: {reason}'],
-        'self.confirm': ['这是本插件自己。切换时它的界面会短暂卸载，进度会显示成和这个弹窗一样的提示，安装完成后自动恢复。', 'This is the plugin itself: its UI unmounts during the switch, a progress dialog like this one stays up, and the page returns once the install finishes.'],
+        'self.confirm': ['这是插件本身，切换版本时它的界面会短暂卸载，安装完成后自动恢复，请不要关闭这个页面。', 'This is the plugin itself: its UI unmounts briefly while the version switches, and the page returns once the install finishes. Keep the page open.'],
         'self.title': ['正在更新 Git 插件版本', 'Updating the Git plugin versions'],
         'self.body': ['正在切换到 {version}，完成后界面会自动恢复。请不要关闭这个页面。', 'Switching to {version}. The page comes back when the install finishes; keep it open.'],
         'installed': ['已装 {version}', 'installed {version}'],
@@ -735,6 +735,17 @@ window.__ModuleLoader__.load({
         if (!refresh && previous !== undefined && previous.phase === 'loading' && previous.branch === branch) return undefined;
         store.rows.set(name, { phase: 'loading', list: previous?.list, error: undefined, checkedAt: previous?.checkedAt, branch });
         notify();
+        // Paint what the host already has on disk before asking the remote: a restarted page shows the
+        // last known versions (with the row's spinner) instead of "not checked yet" until the read ends.
+        if (!refresh && previous === undefined) {
+          const cached = await requestCachedList(name, branch);
+          const current = store.rows.get(name);
+          if (cached !== undefined && current !== undefined && current.phase === 'loading'
+            && current.branch === branch && current.list === undefined) {
+            store.rows.set(name, { ...current, list: cached });
+            notify();
+          }
+        }
         try {
           const query = '?name=' + encodeURIComponent(name)
             + (refresh ? '&refresh=1' : '')
@@ -744,11 +755,26 @@ window.__ModuleLoader__.load({
           notify();
           return list;
         } catch (error) {
-          store.rows.set(name, { phase: 'error', list: previous?.list, error, checkedAt: Date.now(), branch });
+          // Whatever the row was painting (a previous list or the stale paint) stays visible next to the
+          // error, so a failed refresh does not blank what the profile already knew.
+          const current = store.rows.get(name);
+          store.rows.set(name, { phase: 'error', list: current?.list, error, checkedAt: Date.now(), branch });
           notify();
           return undefined;
         }
       }
+      /** The last list the host read for this row, whatever its age; undefined when it has none. */
+      async function requestCachedList(name, branch) {
+        const query = '?name=' + encodeURIComponent(name) + '&stale=1'
+          + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch));
+        try {
+          return await request('/versions' + query);
+        } catch {
+          // A missing cache is an ordinary answer, not a failure worth showing.
+          return undefined;
+        }
+      }
+
       /** `[全部检查]` runs two at a time: git ls-remote per repository is slow and the host queues the rest. */
       async function checkAll(names, concurrency) {
         const queue = [...(Array.isArray(names) ? names : [])];
@@ -887,14 +913,15 @@ window.__ModuleLoader__.load({
         const { row, entry, t: tr, onSwitch } = props;
         const loadingNote = h('p', { key: 'loading', className: 'gitv-note gitv-live', 'aria-live': 'polite' }, [spinnerOf(), ' ', tr('list.loading')]);
         if (entry === undefined) return loadingNote;
-        if (entry.phase === 'error') {
+        const list = entry.list;
+        const failed = entry.phase === 'error';
+        const retryButton = () => buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true, branch: entry.branch }); } }, tr('action.retry'));
+        if (list === undefined) {
+          if (!failed) return loadingNote;
           return h('div', { className: 'gitv-note', 'data-tone': 'error', role: 'status' }, [
-            tr('list.error', { reason: asText(entry.error?.message ?? entry.error) }), ' ', 
-            buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true, branch: entry.branch }); } }, tr('action.retry')),
+            tr('list.error', { reason: asText(entry.error?.message ?? entry.error) }), ' ', retryButton(),
           ]);
         }
-        const list = entry.list;
-        if (list === undefined) return loadingNote;
         const loading = entry.phase === 'loading';
         const versions = sortVersions(list?.versions);
         const children = [];
@@ -918,6 +945,11 @@ window.__ModuleLoader__.load({
           ]));
         }
         if (loading) children.push(loadingNote);
+        if (failed) {
+          children.push(h('p', { key: 'failed', className: 'gitv-note', 'data-tone': 'error', role: 'status' }, [
+            tr('list.error', { reason: asText(entry.error?.message ?? entry.error) }), ' ', retryButton(),
+          ]));
+        }
         if (list?.failure !== null && list?.failure !== undefined) {
           children.push(noteOf(tr(versions.length > 0 ? 'list.partial' : 'list.error', { reason: failureText(list.failure, tr) }), 'error'));
         }
@@ -1436,6 +1468,9 @@ window.__ModuleLoader__.load({
           });
           const body = { name: row.name, version: asText(version?.version), acceptRisk: acceptRisk === true, requestId };
           if (typeof version?.commit === 'string' && version.commit.length > 0) body.commit = version.commit;
+          // The branch this row was read from: the Host may not plan it any more, and without it the
+          // target commit is not in the list the Host re-reads for the switch.
+          if (typeof version?.branch === 'string' && version.branch !== '') body.branch = version.branch;
           if (builds.length > 0) body.approvedBuilds = builds;
           // Switching this very bundle unloads the page that would draw the progress, so the note goes
           // onto <body> instead and outlives the module until the next activation removes it.
