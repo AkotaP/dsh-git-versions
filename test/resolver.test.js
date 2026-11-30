@@ -343,7 +343,7 @@ test('verifyManifests: false 时不读 package.json，版本退回 tag 名', asy
   assert.equal(typeof row.publishedAt, 'number', 'commit 仍然取了，日期照常给');
 });
 
-test('规格点名的分支会被列出，默认分支同时保留', async () => {
+test('规格点名的分支只读这一条，默认分支只在没有跟随时兜底', async () => {
   const repo = state.fixture.repos.sideBranch;
   const plain = await state.resolver.list(sourceOf(repo));
   assert.deepEqual(plain.branches, ['main'], '没有 ref 时只走默认分支');
@@ -352,7 +352,7 @@ test('规格点名的分支会被列出，默认分支同时保留', async () =>
   assert.deepEqual(plain.versions.map(row => row.branch), ['main', 'main']);
 
   const named = await state.resolver.list(sourceOf(repo, { ref: 'playground' }));
-  assert.deepEqual(named.branches, ['playground', 'main'], '点名的分支排在默认分支前面');
+  assert.deepEqual(named.branches, ['playground'], '点名的分支只读这一条，默认分支不再混进来');
   assert.ok(named.versions.some(row => row.version === '1.2.1-playground.2'), '侧分支的版本要出现在列表里');
   const row = named.versions.find(candidate => candidate.version === '1.2.1-playground.2');
   assert.equal(row.branch, 'playground');
@@ -364,7 +364,7 @@ test('已装 commit 正好是某分支尖端时，该分支也被列出并标记
   const repo = state.fixture.repos.sideBranch;
   const tip = repo.sameVersion.newer;
   const list = await state.resolver.list(sourceOf(repo), { installedCommit: tip });
-  assert.deepEqual(list.branches, ['playground', 'main']);
+  assert.deepEqual(list.branches, ['playground'], '尖端所在的分支就是自动跟随的那条');
   assert.deepEqual(list.versions.filter(row => row.installed).map(row => row.version), ['1.2.1-playground.2']);
 });
 
@@ -406,6 +406,6 @@ test('切换记住的分支提示让固定后的下一次列表仍跟着那条�
   const source = sourceOf(repo);
   await state.resolver.rememberBranch(source, 'playground');
   const list = await state.resolver.list(source);
-  assert.deepEqual(list.branches, ['playground', 'main'], '规格已经固定后仍能回到原分支');
+  assert.deepEqual(list.branches, ['playground'], '规格已经固定后仍能回到原分支');
   assert.equal(list.versions.some(row => row.version === '1.2.1-playground.2'), true);
 });

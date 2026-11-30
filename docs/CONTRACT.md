@@ -121,7 +121,7 @@
 
 - `channel`：`stable` | `prerelease` | `branch`。默认只返回 `stable`；`includePrerelease=1` 时连同 `prerelease`。`branch` 是分支提交：仓库没有 semver 标签时是退化结果；此外保存的规格点名了分支（如 `#playground`）、切换记住过该分支、或已装 commit 正好是某分支尖端时，也会返回对应分支的行。
 - `ref` 只给 tag 名，分支行该字段为 undefined；分支行的分支名在 `branch`，tag 行的 `branch` 为 null。
-- `defaultBranch` 是远端的默认分支；`branches` 是这次实际读的分支（按优先级排列，最多 4 条，最后一条总是默认分支）。
+- `defaultBranch` 是远端的默认分支；`branches` 是这次实际读的分支（按优先级排列，最多 4 条）；只有规格分支、记住的分支和尖端匹配都没有时，才退回默认分支。
 - `heads` 是远端全部分支名（默认分支在前），界面据此画分支选择器；`requestedBranch` 是 `branch` 参数真的生效时的分支名，否则为 `null`。
 - 带 `branch=<分支>` 时只读这一条分支（不存在则退回自动计划）：切换把规格固定成提交之后，界面靠它读回别的分支。
 - 带 `stale=1` 时只读缓存、不碰远端：内存或 `lists.json` 里的最后一次列表，**无视 TTL**；一条缓存都没有时返回 404。界面先用它把行画出来（带读取中的转圈），再按 TTL 正常刷新。

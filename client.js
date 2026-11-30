@@ -55,6 +55,7 @@ window.__ModuleLoader__.load({
         'cache.opened': ['已在文件管理器中打开缓存目录', 'Opened the cache folder in the file manager'],
         'branch.label': ['分支', 'Branch'],
         'branch.auto': ['自动跟随', 'Follow automatically'],
+        'branch.autoWith': ['自动跟随（{names}）', 'Follow automatically ({names})'],
         'branch.default': ['{name}（默认）', '{name} (default)'],
         'aria.branchOf': ['选择 {name} 要读取的分支', 'Choose the branch to read for {name}'],
         'cache.error': ['缓存操作失败：{reason}', 'Cache operation failed: {reason}'],
@@ -930,6 +931,9 @@ window.__ModuleLoader__.load({
         const heads = Array.isArray(list?.heads) ? list.heads : [];
         if (heads.length > 1) {
           const selected = typeof list?.requestedBranch === 'string' ? list.requestedBranch : '';
+          // Name the branches the automatic plan actually read, so "automatic" is not a mystery.
+          const tracked = (Array.isArray(list?.branches) ? list.branches : []).slice(0, 3);
+          const autoLabel = tracked.length === 0 ? tr('branch.auto') : tr('branch.autoWith', { names: tracked.join(' / ') });
           children.push(h('div', { key: 'branches', className: 'gitv-branchbar' }, [
             h('span', { key: 'label', className: 'gitv-branchbar-label' }, tr('branch.label')),
             h('select', {
@@ -939,7 +943,7 @@ window.__ModuleLoader__.load({
               'aria-label': tr('aria.branchOf', { name: row.name }),
               onChange: event => { void loadVersions(row.name, { branch: event.target.value }); },
             }, [
-              h('option', { key: 'auto', value: '' }, tr('branch.auto')),
+              h('option', { key: 'auto', value: '' }, autoLabel),
               ...heads.map(name => h('option', { key: name, value: name }, name === list.defaultBranch ? tr('branch.default', { name }) : name)),
             ]),
           ]));

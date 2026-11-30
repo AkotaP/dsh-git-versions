@@ -327,8 +327,10 @@ export class VersionResolver {
   /**
    * The branches one listing walks. An explicit request wins and is the only branch read, which is
    * what makes a branch reachable again after a switch pinned the spec; otherwise the plan is the
-   * branch the saved spec installed from, the branch a switch last came from, any branch whose tip
-   * is the installed commit, and the remote's default branch.
+   * branch the saved spec installed from, the branch a switch last came from, and any branch whose
+   * tip is the installed commit. The default branch is only the fallback when none of those exists:
+   * once the page offers a branch selector, "automatic" should mean the branch this plugin tracks,
+   * not that branch mixed with the default one.
    * @param {any} source
    * @param {ReturnType<typeof parseLsRemote>} refs
    * @param {string | null | undefined} installedCommit
@@ -354,9 +356,8 @@ export class VersionResolver {
     if (typeof installedCommit === 'string' && installedCommit !== '') {
       for (const branch of refs.branches) if (branch.sha === installedCommit) add(branch.name);
     }
-    // The default branch is planned even when the cap above already filled up: it is the line a
-    // repository without releases is expected to list.
-    if (heads.has(defaultBranch) && !names.includes(defaultBranch)) names.push(defaultBranch);
+    // Nothing above named a branch, so the default one is the line this repository is tracked on.
+    if (names.length === 0 && heads.has(defaultBranch)) names.push(defaultBranch);
     return { defaultBranch, names };
   }
 
