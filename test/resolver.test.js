@@ -196,7 +196,7 @@ test('maxVersions 截断时 omitted 报告还剩多少', async () => {
 });
 
 test('重复调用命中缓存：同一个仓库只 ls-remote 一次', async () => {
-  state.resolver.clear();
+  await state.resolver.clear();
   const source = sourceOf(state.fixture.repos.releases);
   const base = state.lsRemoteCalls;
 
@@ -224,7 +224,7 @@ test('重复调用命中缓存：同一个仓库只 ls-remote 一次', async () 
   assert.equal(state.lsRemoteCalls, base + 2, '找不到版本时才重新读远端');
 
   // clear() 之后必须重新读远端
-  state.resolver.clear();
+  await state.resolver.clear();
   await state.resolver.list(source);
   assert.equal(state.lsRemoteCalls, base + 3);
 });
@@ -247,6 +247,34 @@ test('缓存维护：统计占用与仓库数，清理后归零', async () => {
   const cleared = await repository.stats();
   assert.equal(cleared.repositories, 0);
   assert.equal(cleared.bytes, 0);
+});
+
+test('版本列表落盘：同一个缓存目录里的新解析器不重新读远端', async () => {
+  const source = sourceOf(state.fixture.repos.releases);
+  const first = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-persist'), timeoutMs: 30000 });
+  let firstCalls = 0;
+  const probeFirst = first.lsRemote.bind(first);
+  first.lsRemote = async (...args) => { firstCalls += 1; return probeFirst(...args); };
+  const resolverA = new VersionResolver({
+    repository: first, runtimeVersion: RUNTIME, config: { timeoutMs: 30000, indexTtlMs: 600000 },
+  });
+  const listA = await resolverA.list(source);
+  assert.equal(firstCalls, 1);
+
+  const second = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-persist'), timeoutMs: 30000 });
+  let secondCalls = 0;
+  const probeSecond = second.lsRemote.bind(second);
+  second.lsRemote = async (...args) => { secondCalls += 1; return probeSecond(...args); };
+  const resolverB = new VersionResolver({
+    repository: second, runtimeVersion: RUNTIME, config: { timeoutMs: 30000, indexTtlMs: 600000 },
+  });
+  const listB = await resolverB.list(source);
+  assert.equal(secondCalls, 0, '重启后的宿主应直接复用 lists.json');
+  assert.deepEqual(listB.versions.map(row => row.commit), listA.versions.map(row => row.commit));
+
+  await resolverB.clear();
+  await resolverB.list(source);
+  assert.equal(secondCalls, 1, '清理之后必须重新读远端');
 });
 
 test('verifyManifests: false 时不读 package.json，版本退回 tag 名', async () => {

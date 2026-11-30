@@ -218,6 +218,9 @@ classifyGitFailure(text) -> "network" | "denied" | "git-unavailable" | "timeout"
 ### 4.3 `src/repository.js`
 
 ```js
+// Windows 上交给资源管理器的目标：文件 URI，逗号/等号转义，非 ASCII 原样
+explorerTarget(windowsPath) -> string
+
 class RepositoryCache {
   constructor({ dir, maxBytes, timeoutMs, logger })
   async ensure(source)
@@ -227,6 +230,9 @@ class RepositoryCache {
   async readFile(source, commit, path, { signal }) -> { text, truncated }
   async commitDate(source, commit) -> number | undefined
   async recentCommits(source, ref, limit) -> [{ commit, date }]
+  async readListCache(key) -> { at, list } | undefined   // 落盘的版本列表
+  async writeListCache(key, entry) -> void
+  async clearListCache() -> void
   async stats() -> { dir, bytes, repositories, maxBytes }
   async openDirectory() -> string
   async clear()
@@ -245,6 +251,7 @@ class VersionResolver {
   async list(source, options) -> VersionList
   async resolveCommit(source, { version, signal }) -> string | undefined
   async rememberBranch(source, branch) -> void    // 记住切换来源的分支，供下一次列表继续读
+  clear() -> Promise<void>                        // 同时丢弃内存与落盘的列表缓存
 }
 ```
 

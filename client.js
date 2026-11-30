@@ -52,6 +52,7 @@ window.__ModuleLoader__.load({
         'cache.confirm': ['清理后所有版本的远端缓存都会失效，下次检查会重新读取。', 'Every cached repository is removed; the next check reads the remote again.'],
         'cache.clearConfirm': ['确认清理', 'Clear cache'],
         'cache.cleared': ['缓存已清理', 'Cache cleared'],
+        'cache.opened': ['已在文件管理器中打开缓存目录', 'Opened the cache folder in the file manager'],
         'cache.error': ['缓存操作失败：{reason}', 'Cache operation failed: {reason}'],
         'self.confirm': ['这是本插件自己。切换时它的界面会短暂卸载，进度显示在右下角，安装完成后自动恢复。', 'This is the plugin itself: its UI unmounts during the switch, a progress note stays in the corner, and the page returns once the install finishes.'],
         'self.title': ['正在更新 Git 插件版本', 'Updating the Git plugin versions'],
@@ -936,6 +937,11 @@ window.__ModuleLoader__.load({
         const entry = snap.rows.get(row.name);
         const current = currentOf(row);
         const marker = sourceMarker(row, entry?.list);
+        // A freshly opened page has no per-row state: load what the host already knows (its memory or
+        // persisted list) instead of leaving every row at "not checked yet" until someone clicks.
+        React.useEffect(() => {
+          if (store.rows.get(row.name) === undefined) void loadVersions(row.name);
+        }, [row.name]);
         const loading = entry !== undefined && entry.phase === 'loading';
         const summary = entry === undefined ? summaryOf(undefined, tr) : (entry.list !== undefined ? summaryOf(entry.list, tr) : summaryOf(undefined, tr));
         const toggle = () => {
@@ -1070,6 +1076,7 @@ window.__ModuleLoader__.load({
               setConfirming(false);
               setStatus(tr('cache.cleared'));
             } else {
+              setStatus(tr('cache.opened'));
               await load();
             }
             setError('');

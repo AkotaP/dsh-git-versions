@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { classifyGitFailure, gitDiagnostic, runGit } from './git.js';
 
 /** A Git operation that failed in a way the caller reports rather than throws away. */
@@ -39,6 +40,21 @@ async function directoryBytes(path) {
   return total;
 }
 
+/**
+ * One Windows path as Explorer receives it. Explorer parses its own command line and splits
+ * fields at commas and equals signs, so the path goes as a file URI with both escaped; non-ASCII
+ * escapes are decoded back because Explorer rejects them in a file URI and opens Documents
+ * instead. The same encoding DSH's own opener uses.
+ * @param {string} windowsPath
+ * @returns {string}
+ */
+export function explorerTarget(windowsPath) {
+  return pathToFileURL(windowsPath, { windows: true }).href
+    .replace(/(?:%[89A-F][0-9A-F])+/gi, escaped => decodeURIComponent(escaped))
+    .replaceAll(',', '%2C')
+    .replaceAll('=', '%3D');
+}
+
 /** A failure of git fetch that a wipe-and-retry can repair (an interrupted earlier fetch, a moved shallow file). */
 const REPAIRABLE = /shallow|did not send all necessary objects|unable to read|index\.lock|bad object|corrupt|empty repository/i;
 /** A server answer that says the partial-clone filter is not available, which a plain shallow fetch avoids. */
@@ -47,6 +63,10 @@ const FILTER_REFUSED = /filtering not recognized|does not support filter|filter.
 const PARTIAL_MARKER = '.git-versions-partial';
 /** The file that remembers the branch a switch came from, so a pinned spec can still list it. */
 const BRANCH_HINTS = 'branches.json';
+/** The file the resolver's version lists survive a Host restart in, beside the bare repositories. */
+const LISTS_FILE = 'lists.json';
+/** How many repository lists that file keeps; the oldest go first. */
+const LISTS_LIMIT = 60;
 /** How many repositories the hint file keeps; it is a hint, not a record worth growing. */
 const BRANCH_HINT_LIMIT = 100;
 
@@ -71,6 +91,8 @@ export class RepositoryCache {
     this.filterSupported = new Map();
     /** @type {boolean | undefined} */
     this.available = undefined;
+    /** Serializes list-cache writes, so two parallel listings never drop each other's entry. */
+    this.listWrites = Promise.resolve();
   }
 
   /** Re-read the live limits a saved settings form may have changed. */
@@ -418,19 +440,83 @@ export class RepositoryCache {
   }
 
   /**
-   * Show the cache directory in the platform file manager. This is the maintenance row's own
-   * button behind the page token; nothing inside the directory is opened or executed.
+   * Show the cache directory in the platform file manager. Windows hands Explorer a file URI with
+   * no SW_HIDE: hiding this child also hides the folder window it would raise, and a bare path is
+   * misread at its commas. A launcher that cannot start rejects, so the page can say so instead of
+   * reporting a success that never happened.
    * @returns {Promise<string>} the directory that was opened
    */
   async openDirectory() {
     await mkdir(this.dir, { recursive: true });
     const command = process.platform === 'win32' ? 'explorer.exe'
       : process.platform === 'darwin' ? 'open' : 'xdg-open';
-    const child = spawn(command, [this.dir], { detached: true, stdio: 'ignore', windowsHide: true });
-    // A file manager that cannot start must not turn a click into an unhandled ChildProcess error.
-    child.on('error', error => { this.logger?.warn?.('git-versions: could not open the cache: ' + String(error?.message ?? error)); });
-    child.unref();
+    const args = process.platform === 'win32' ? [explorerTarget(this.dir)] : [this.dir];
+    await new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: false });
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      let settled = false;
+      child.once('error', error => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      });
+      child.once('spawn', () => {
+        if (settled) return;
+        settled = true;
+        try { child.unref(); } catch { /* already gone */ }
+        resolve();
+      });
+    });
     return this.dir;
+  }
+
+  /** Every persisted version list, or nothing when the file is absent or unreadable. */
+  async listCache() {
+    try {
+      const doc = JSON.parse(await readFile(join(this.dir, LISTS_FILE), 'utf8'));
+      return doc !== null && typeof doc === 'object' && !Array.isArray(doc) ? doc : {};
+    } catch { return {}; }
+  }
+
+  /**
+   * One persisted list, when the file holds an entry for that key.
+   * @param {string} key
+   * @returns {Promise<{ at: number, list: any } | undefined>}
+   */
+  async readListCache(key) {
+    const entry = (await this.listCache())[key];
+    if (entry === null || typeof entry !== 'object') return undefined;
+    return typeof entry.at === 'number' && entry.list !== undefined ? { at: entry.at, list: entry.list } : undefined;
+  }
+
+  /**
+   * Persist one list so a Host restart does not forget what was just read. Writes are serialized and
+   * never fail a listing: the file is an optimisation, not a fact the profile depends on.
+   * @param {string} key
+   * @param {{ at: number, list: any }} entry
+   */
+  async writeListCache(key, entry) {
+    const task = async () => {
+      const cache = await this.listCache();
+      cache[key] = entry;
+      const kept = Object.fromEntries(Object.entries(cache).slice(-LISTS_LIMIT));
+      try {
+        await mkdir(this.dir, { recursive: true });
+        await writeFile(join(this.dir, LISTS_FILE), JSON.stringify(kept), 'utf8');
+      } catch { /* a read-only cache must not fail a listing */ }
+    };
+    this.listWrites = this.listWrites.then(task, task);
+    await this.listWrites;
+  }
+
+  /** Forget every persisted version list without touching the bare repositories. */
+  async clearListCache() {
+    try { await rm(join(this.dir, LISTS_FILE), { force: true }); } catch { /* absent */ }
   }
 
   /** Drop every cached repository, as a maintenance action offers. */

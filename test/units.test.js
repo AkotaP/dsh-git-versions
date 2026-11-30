@@ -9,6 +9,7 @@ import {
   rangeIsReadable, satisfiesRange,
 } from '../src/versions.js';
 import { gitEnv } from '../src/git.js';
+import { explorerTarget } from '../src/repository.js';
 
 // 这些用例只碰纯函数：不启动 git，也不读写磁盘，因此跑得越快越好、越不依赖环境越好。
 
@@ -140,6 +141,15 @@ test('gitEnv 保留代理变量，剥掉 GIT_* 覆盖与无关变量', () => {
   assert.equal(env.GIT_TERMINAL_PROMPT, '0', '交互提示仍然关闭');
   assert.equal(env.GIT_DIR, undefined, '调用方给的 GIT_* 覆盖不进 git 子进程');
   assert.equal(env.DEPLOY_TOKEN, undefined, '无关变量不进入 git 子进程');
+});
+
+test('explorerTarget 交给资源管理器的是文件 URI，逗号等号转义、非 ASCII 还原', () => {
+  const target = explorerTarget('C:\\Users\\me\\a,b=c\\缓存');
+  assert.ok(target.startsWith('file:///C:/Users/me/'), target);
+  assert.ok(target.includes('a%2Cb%3Dc'), '逗号与等号会被 Explorer 当成字段分隔符');
+  assert.ok(target.includes('缓存'), '非 ASCII 必须保持原样，Explorer 不认文件 URI 里的百分号编码');
+  assert.equal(target.includes('='), false);
+  assert.equal(target.includes(','), false);
 });
 
 test('stripUserInfo 只剥 http(s) 的凭据，不动 scp 形态', () => {

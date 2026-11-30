@@ -289,13 +289,25 @@ export class VersionResolver {
     this.includePrerelease = config.includePrerelease === true;
   }
 
-  /** @param {any} source @param {boolean} prerelease */
-  cacheKey(source, prerelease) {
-    return `${source.origin}#${source.subdir ?? ''}#${prerelease ? 'pre' : 'stable'}`;
+  /**
+   * The key names every local fact a listing depends on, so a spec that names another branch, a
+   * branch a switch remembered, or another installed commit never reuses this list.
+   * @param {any} source
+   * @param {boolean} prerelease
+   * @param {string | undefined} hint
+   * @param {string | null | undefined} installedCommit
+   */
+  cacheKey(source, prerelease, hint, installedCommit) {
+    return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable',
+      source.ref ?? '', hint ?? '', installedCommit ?? ''].join('#');
   }
 
-  /** Drop every cached list, so an explicit refresh really goes to the remote. */
-  clear() { this.cache.clear(); this.refs.clear(); }
+  /** Drop every cached list, memory and disk, so an explicit refresh really goes to the remote. */
+  clear() {
+    this.cache.clear();
+    this.refs.clear();
+    return this.repository.clearListCache?.() ?? Promise.resolve();
+  }
 
   /**
    * The empty list a failed read returns, in the same shape a successful one has.
@@ -374,8 +386,19 @@ export class VersionResolver {
   async list(source, options = {}) {
     this.applyConfig();
     const prerelease = options.includePrerelease === true || this.includePrerelease;
-    const key = this.cacheKey(source, prerelease);
+    const hint = await this.repository.branchHint?.(source);
+    const key = this.cacheKey(source, prerelease, hint, options.installedCommit);
     const cached = this.cache.get(key);
+    if (cached !== undefined && options.refresh !== true && Date.now() - cached.at < this.indexTtlMs) {
+      return this.markInstalled(cached.list, options);
+    }
+    // The list a previous Host process persisted: a restart inside the window shows versions
+    // instead of every row reading "not checked yet".
+    const stored = options.refresh === true ? undefined : await this.repository.readListCache?.(key);
+    if (stored !== undefined && Date.now() - stored.at < this.indexTtlMs) {
+      this.cache.set(key, stored);
+      return this.markInstalled(stored.list, options);
+    }
     let refs;
     try {
       if (options.refresh === true) this.refs.delete(source.origin);
@@ -384,18 +407,12 @@ export class VersionResolver {
       const failure = error instanceof GitError
         ? { kind: error.kind, message: error.message }
         : { kind: 'unknown', message: error instanceof Error ? error.message : String(error) };
-      // A failed refresh keeps the previous list visible instead of blanking the page.
-      if (cached !== undefined) return this.markInstalled({ ...cached.list, failure, fetchedAt: Date.now() }, options);
+      // A failed refresh keeps whatever the profile already saw, even when that list is stale.
+      const fallback = cached ?? stored;
+      if (fallback !== undefined) return this.markInstalled({ ...fallback.list, failure, fetchedAt: Date.now() }, options);
       return { ...this.emptyList(source, options), failure };
     }
-    // A listing follows branches, not only the repository, so the cache entry records the branch
-    // plan it was built from: when the spec names another branch, that branch is read at once.
     const plan = await this.branchPlan(source, refs, options.installedCommit);
-    const signature = plan.names.join('|') + '#' + String(options.installedCommit ?? '');
-    const fresh = cached !== undefined && cached.signature === signature && Date.now() - cached.at < this.indexTtlMs;
-    if (cached !== undefined && fresh && options.refresh !== true) {
-      return this.markInstalled(cached.list, options);
-    }
     const base = {
       ...this.emptyList(source, options),
       fetchedAt: Date.now(), defaultBranch: plan.defaultBranch, branches: plan.names,
@@ -429,7 +446,9 @@ export class VersionResolver {
     }
     base.omitted = omitted;
     base.versions = versions;
-    this.cache.set(key, { at: Date.now(), list: base, signature });
+    const at = Date.now();
+    this.cache.set(key, { at, list: base });
+    await this.repository.writeListCache?.(key, { at, list: base });
     return this.markInstalled(base, options);
   }
 

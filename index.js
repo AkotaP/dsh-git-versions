@@ -306,8 +306,9 @@ export function apply(ctx, rawConfig) {
       cache: {
         stats: () => repository.stats(),
         clear: async () => {
-          // The in-process tag cache would otherwise keep serving answers for a directory that is gone.
-          versions.clear();
+          // The tag cache and the persisted lists would otherwise keep serving answers for a
+          // directory that is gone.
+          await versions.clear();
           await repository.clear();
           return repository.stats();
         },
