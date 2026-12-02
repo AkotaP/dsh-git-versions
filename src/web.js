@@ -6,6 +6,8 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 
+import { normalizeVersionView } from './versions.js';
+
 const ROUTE = '/git-versions';
 const TOKEN_GLOBAL = '__DSH_GIT_VERSIONS_TOKEN__';
 const TOKEN_HEADER = 'x-git-versions-token';
@@ -160,11 +162,20 @@ export function installWebControl(webServer, deps) {
         if (row === undefined) { sendJson(res, 404, { error: name + ' is not an installed Git bundle' }); return; }
         if (row.git === undefined) { sendJson(res, 409, { error: name + ' does not come from Git' }); return; }
         const branch = url.searchParams.get('branch');
+        // Which sources to show: tags only, tracked commits only, or both. Anything else reads as
+        // "all", so a page built before this parameter existed keeps working.
+        const view = normalizeVersionView(url.searchParams.get('view'));
+        // "Show more": the page raises this read's row limit above the saved default. A missing or
+        // malformed value leaves the configured default in charge.
+        const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
+        const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : undefined;
         // The page paints before it refreshes: this answers from memory or the persisted lists only,
         // whatever their age, and 404 means nothing was ever read for this row.
         if (url.searchParams.get('stale') === '1') {
           const cached = await deps.versions.cached(row.git, {
             includePrerelease: url.searchParams.get('includePrerelease') === '1',
+            view,
+            ...limit === undefined ? {} : { limit },
             ...branch === null || branch === '' ? {} : { branch },
             installedVersion: row.version,
             installedCommit: row.installedCommit,
@@ -176,6 +187,8 @@ export function installWebControl(webServer, deps) {
         const list = await deps.versions.list(row.git, {
           refresh: url.searchParams.get('refresh') === '1',
           includePrerelease: url.searchParams.get('includePrerelease') === '1',
+          view,
+          ...limit === undefined ? {} : { limit },
           ...branch === null || branch === '' ? {} : { branch },
           installedVersion: row.version,
           installedCommit: row.installedCommit,
@@ -219,6 +232,9 @@ export function installWebControl(webServer, deps) {
           ...typeof body.branch === 'string' && body.branch !== '' ? { branch: body.branch } : {},
           acceptRisk: body.acceptRisk === true,
           approvedBuilds: Array.isArray(body.approvedBuilds) ? body.approvedBuilds.filter(item => typeof item === 'string') : [],
+          // Names the page checked as "leave at its current commit this time"; only a display hint,
+          // the plan itself is read from the profile on the Host.
+          skipSatellites: Array.isArray(body.skipSatellites) ? body.skipSatellites.filter(item => typeof item === 'string') : [],
           requestId,
         });
         sendJson(res, 200, result);

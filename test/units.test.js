@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  isSemverTag, parseGitSource, pinnedSpec, shortSha, stripUserInfo,
+  canonicalOrigin, isSemverTag, parseGitSource, pinnedSpec, sameOrigin, sameRepository, shortSha, stripUserInfo,
 } from '../src/spec.js';
 import {
   collapseVersions, compareSemver, compatibilityOf, hasBuildScript, parseLsRemote,
@@ -107,6 +107,46 @@ test('parseGitSource 读出 pinned commit 与 path: 子目录', () => {
   assert.equal(parseGitSource('github:owner/repo#playground').pinned, undefined);
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#semver:^1.0.0').ref, undefined, 'semver 范围不是分支');
   assert.equal(parseGitSource('git+https://github.com/owner/repo.git#' + sha).ref, undefined, '固定 commit 时不猜分支');
+});
+
+
+test('canonicalOrigin 把同一仓库的不同写法归一到同一个值', () => {
+  const forms = [
+    'github:owner/repo',
+    'git+https://github.com/owner/repo.git',
+    'git@github.com:owner/repo.git',
+    'ssh://git@github.com/owner/repo.git',
+    'https://www.github.com/owner/repo.git',
+    'https://codeload.github.com/owner/repo/tar.gz/' + 'a'.repeat(40),
+  ];
+  const values = forms.map(form => canonicalOrigin(parseGitSource(form)));
+  for (const value of values) assert.equal(value, 'github.com/owner/repo', '每种写法都应归一到 github.com/owner/repo');
+  assert.notEqual(
+    canonicalOrigin(parseGitSource('github:owner/repo')),
+    canonicalOrigin(parseGitSource('github:other/repo')),
+    '不同 owner 不能相等',
+  );
+});
+
+test('sameRepository 忽略目录与大小写，sameOrigin 仍然按目录区分', () => {
+  const main = parseGitSource('github:AkotaP/dsh-chime#6e6eebf');
+  const xp = parseGitSource('github:AkotaP/dsh-chime#playground&path:/components/xp');
+  assert.equal(sameRepository(main, xp), true, '同一仓库的不同目录属于同一组');
+  assert.equal(sameRepository(main, parseGitSource('git+https://github.com/AKOTAP/DSH-CHIME.git')), true, '大小写不影响仓库判定');
+  assert.equal(sameRepository(main, parseGitSource('github:AkotaP/dsh-chime#path:/components/xp')), true);
+  assert.equal(sameOrigin(main, xp), false, 'sameOrigin 表示同一个包目录，不能拿来判组');
+  const tarball = parseGitSource('https://codeload.github.com/AkotaP/dsh-chime/tar.gz/' + 'b'.repeat(40));
+  assert.equal(sameRepository(main, tarball), true, 'codeload tarball 是同一个仓库');
+});
+
+test('pinnedSpec 不会给 codeload tarball 拼出无效地址', () => {
+  const sha = 'c'.repeat(40);
+  const source = parseGitSource('https://codeload.github.com/AkotaP/dsh-chime/tar.gz/' + 'd'.repeat(40) + '#path:/components/xp');
+  assert.equal(
+    pinnedSpec(source, sha),
+    'github:AkotaP/dsh-chime#' + sha + '&path:components/xp',
+    'tarball 来源要改写成 GitHub 简写，不能拼成 .../tar.gz/<sha>.git',
+  );
 });
 
 test('pinnedSpec 在原来的地址上追加 commit 与 path:', () => {

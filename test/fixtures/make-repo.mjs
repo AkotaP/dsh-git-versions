@@ -245,6 +245,32 @@ async function buildTrunkDefault(root) {
 }
 
 /**
+ * tag 与侧分支并存：main 上 1.0.0 / 1.1.0 各有一个 tag，playground 从 1.1.0 岔出去带两个未打 tag 的版本。
+ * 用来验证「只看标签 / 只看提交」两种视图，也用来证明 tag 再多也不能把分支行挤出列表。
+ */
+async function buildTaggedBranches(root) {
+  const dir = await initRepo(root, 'tagged-branches');
+  const name = 'fixture-tagged-branches';
+  const versionCommits = {};
+  versionCommits['1.0.0'] = await commitManifest(dir, { name, version: '1.0.0' }, 50, 'main 1.0.0');
+  tagLight(dir, 'v1.0.0', versionCommits['1.0.0']);
+  versionCommits['1.1.0'] = await commitManifest(dir, { name, version: '1.1.0' }, 51, 'main 1.1.0');
+  tagLight(dir, 'v1.1.0', versionCommits['1.1.0']);
+  gitIn(dir, ['checkout', '--quiet', '-b', 'playground']);
+  versionCommits['1.2.0'] = await commitManifest(dir, { name, version: '1.2.0' }, 52, 'playground 1.2.0');
+  versionCommits['1.3.0'] = await commitManifest(dir, { name, version: '1.3.0' }, 53, 'playground 1.3.0');
+  gitIn(dir, ['checkout', '--quiet', 'main']);
+  return describeRepo('tagged-branches', dir, {
+    branch: 'main',
+    versionCommits,
+    tags: {
+      'v1.0.0': { commit: versionCommits['1.0.0'], annotated: false },
+      'v1.1.0': { commit: versionCommits['1.1.0'], annotated: false },
+    },
+  });
+}
+
+/**
  * 造好全部夹具。root 是这一轮独有的随机目录，cacheDir 给 RepositoryCache 用。
  * @returns {Promise<{ root: string, cacheDir: string, repos: Record<string, ReturnType<typeof describeRepo>> }>}
  */
@@ -258,7 +284,8 @@ export async function makeFixtures() {
     const monorepo = await buildMonorepo(root);
     const trunkDefault = await buildTrunkDefault(root);
     const sideBranch = await buildSideBranch(root);
-    return { root, cacheDir: path.join(root, 'cache'), repos: { releases, noTags, monorepo, trunkDefault, sideBranch } };
+    const taggedBranches = await buildTaggedBranches(root);
+    return { root, cacheDir: path.join(root, 'cache'), repos: { releases, noTags, monorepo, trunkDefault, sideBranch, taggedBranches } };
   } catch (error) {
     await rm(root, { recursive: true, force: true }).catch(() => {});
     throw error;

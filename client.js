@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
         'head.count': ['共 {count} 个 Git 来源插件 · 上次检查 {when}', '{count} Git-sourced plugins · checked {when}'],
         'head.countNever': ['共 {count} 个 Git 来源插件', '{count} Git-sourced plugins'],
         'action.checkAll': ['全部检查', 'Check all'],
+        'action.more': ['展开更多', 'Show more'],
         'action.checkOne': ['检查版本', 'Check versions'],
         'action.recheck': ['重新检查', 'Recheck'],
         'action.retry': ['重试', 'Retry'],
@@ -53,6 +54,11 @@ window.__ModuleLoader__.load({
         'cache.clearConfirm': ['确认清理', 'Clear cache'],
         'cache.cleared': ['缓存已清理', 'Cache cleared'],
         'cache.opened': ['已在文件管理器中打开缓存目录', 'Opened the cache folder in the file manager'],
+        'view.label': ['显示', 'Show'],
+        'view.all': ['自动', 'Automatic'],
+        'view.tags': ['只看标签', 'Tags only'],
+        'view.commits': ['只看提交', 'Commits only'],
+        'aria.viewOf': ['选择 {name} 要显示的版本来源', 'Choose which sources to show for {name}'],
         'branch.label': ['分支', 'Branch'],
         'branch.auto': ['自动跟随', 'Follow automatically'],
         'branch.autoWith': ['自动跟随（{names}）', 'Follow automatically ({names})'],
@@ -63,6 +69,21 @@ window.__ModuleLoader__.load({
         'self.title': ['正在更新 Git 插件版本', 'Updating the Git plugin versions'],
         'self.body': ['正在切换到 {version}，完成后界面会自动恢复。请不要关闭这个页面。', 'Switching to {version}. The page comes back when the install finishes; keep it open.'],
         'installed': ['已装 {version}', 'installed {version}'],
+        'sat.title': ['同仓库子包', 'Same-repository packages'],
+        'sat.synced': ['已同步', 'in sync'],
+        'sat.behind': ['落后', 'behind'],
+        'sat.missing': ['缺失', 'missing'],
+        'sat.hint': ['切换主包时会一起切到同一个提交。', 'Switched to the same commit as the main package.'],
+        'sat.warning': ['无法读取 profile 清单，未检查同仓库子包：{reason}', 'Could not read the profile manifest, so same-repository packages were not checked: {reason}'],
+        'aria.satellites': ['{name} 的同仓库子包', 'Same-repository packages of {name}'],
+        'dialog.satellites': ['同时会把 {names} 切到 {sha}。', 'Also moves {names} to {sha}.'],
+        'dialog.syncSatellite': ['一起同步 {name}（{sha}）', 'Move {name} too ({sha})'],
+        'result.satelliteSynced': ['子包已同步到 {sha}。', 'Same-repository packages are in sync at {sha}.'],
+        'result.satelliteFailed': ['子包 {name} 切换失败：{message}', 'Package {name} failed to switch: {message}'],
+        'result.satelliteSkipped': ['已跳过 {name}，保持原提交。', 'Skipped {name}; it keeps its commit.'],
+        'result.satelliteRolledBack': ['子包 {name} 已回滚。', 'Package {name} was rolled back.'],
+        'result.satelliteRollbackFailed': ['子包 {name} 回滚失败。', 'Package {name} could not be rolled back.'],
+        'result.warning': ['注意：{text}', 'Note: {text}'],
         'current': ['当前', 'current'],
         'source.branch': ['分支 {ref}', 'branch {ref}'],
         'source.pinned': ['已固定 {sha}', 'pinned {sha}'],
@@ -422,6 +443,15 @@ window.__ModuleLoader__.load({
       .gitv-row-side{display:flex;flex:none;align-items:center;gap:6px;margin-left:auto}
       .gitv-muted{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
       .gitv-summary{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+      /* Same-repository packages under a row: they move with the main package's commit. */
+      .gitv-satellites{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;font-size:12px;line-height:18px;min-width:0}
+      .gitv-sat-title{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+      .gitv-sat-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0;padding:0;list-style:none;min-width:0}
+      .gitv-sat{display:inline-flex;align-items:center;gap:6px;min-width:0;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px}
+      .gitv-sat-name{font-family:var(--gitv-mono);font-size:11.5px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .gitv-sat .gitv-muted{font-size:11px;line-height:16px}
+      .gitv-sat-check{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+      .gitv-sat-check-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
       .gitv-badge{display:inline-flex;align-items:center;flex:none;height:18px;padding:0 7px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
       .gitv-badge[data-tone=danger]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
       .gitv-badge[data-tone=warn]{color:var(--dsw-alias-state-warn-primary);border-color:var(--dsw-alias-state-warn-primary)}
@@ -512,6 +542,7 @@ window.__ModuleLoader__.load({
       .gitv-config-hint{flex:1 1 100%;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
       .gitv-config-summary{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
       .gitv-statusline{margin:0;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+      .gitv-more{display:flex;justify-content:flex-start;margin-top:10px}
       .gitv-statusline[data-tone=success]{color:var(--dsw-alias-state-success-primary)}
       .gitv-statusline[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
       @media(prefers-reduced-motion:reduce){.gitv-spinner{animation-duration:2.4s}.gitv-switch::after{transition:none}}
@@ -727,22 +758,40 @@ window.__ModuleLoader__.load({
           return undefined;
         }
       }
+      /** The three sources the version list can show; an unknown value keeps the previous choice. */
+      const VERSION_VIEWS = ['all', 'tags', 'commits'];
+      /** The most rows one read may ask for, matching the host's own ceiling. */
+      const MAX_LIST_VERSIONS = 500;
+      const viewOf = value => (typeof value === 'string' && VERSION_VIEWS.includes(value) ? value : undefined);
+      /** The newest read per row wins: a slow answer for a branch, view or limit the page has left behind
+       * must not overwrite the selection the person clicked after it. */
+      let loadSeq = 0;
       async function loadVersions(name, options) {
         const refresh = options !== undefined && options.refresh === true;
         const branch = typeof options?.branch === 'string' && options.branch !== '' ? options.branch : undefined;
         const previous = store.rows.get(name);
-        // A different branch is a different list: only the same branch counts as already loaded.
-        if (!refresh && previous !== undefined && previous.phase === 'done' && previous.branch === branch) return previous.list;
-        if (!refresh && previous !== undefined && previous.phase === 'loading' && previous.branch === branch) return undefined;
-        store.rows.set(name, { phase: 'loading', list: previous?.list, error: undefined, checkedAt: previous?.checkedAt, branch });
+        // The display choice is remembered per row; a caller that only refreshes keeps it.
+        const view = viewOf(options?.view) ?? viewOf(previous?.view) ?? 'all';
+        // "Show more" belongs to one source: a refresh keeps it, while switching branch or view starts
+        // again at the configured page size instead of silently reading an expanded list.
+        const sameSource = previous !== undefined && previous.branch === branch && previous.view === view;
+        const requestedLimit = Number.isInteger(options?.limit) && options.limit > 0 ? options.limit : undefined;
+        const limit = requestedLimit ?? (sameSource ? previous.limit : undefined);
+        // A different branch, view or limit is a different list: only the same read counts as loaded.
+        if (!refresh && previous !== undefined && previous.phase === 'done'
+          && previous.branch === branch && previous.view === view && previous.limit === limit) return previous.list;
+        if (!refresh && previous !== undefined && previous.phase === 'loading'
+          && previous.branch === branch && previous.view === view && previous.limit === limit) return undefined;
+        const seq = ++loadSeq;
+        store.rows.set(name, { phase: 'loading', list: previous?.list, error: undefined, checkedAt: previous?.checkedAt, branch, view, limit, seq });
         notify();
         // Paint what the host already has on disk before asking the remote: a restarted page shows the
         // last known versions (with the row's spinner) instead of "not checked yet" until the read ends.
         if (!refresh && previous === undefined) {
-          const cached = await requestCachedList(name, branch);
+          const cached = await requestCachedList(name, branch, view, limit);
           const current = store.rows.get(name);
           if (cached !== undefined && current !== undefined && current.phase === 'loading'
-            && current.branch === branch && current.list === undefined) {
+            && current.seq === seq && current.branch === branch && current.view === view && current.limit === limit && current.list === undefined) {
             store.rows.set(name, { ...current, list: cached });
             notify();
           }
@@ -750,24 +799,33 @@ window.__ModuleLoader__.load({
         try {
           const query = '?name=' + encodeURIComponent(name)
             + (refresh ? '&refresh=1' : '')
-            + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch));
+            + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch))
+            + '&view=' + encodeURIComponent(view)
+            + (limit === undefined ? '' : '&limit=' + String(limit));
           const list = await request('/versions' + query);
-          store.rows.set(name, { phase: 'done', list, error: undefined, checkedAt: Date.now(), branch });
+          // A newer read for this row has started (another branch, view or limit). This answer describes
+          // what the page has left behind, so it must not replace the current selection.
+          const settled = store.rows.get(name);
+          if (settled === undefined || settled.seq !== seq) return list;
+          store.rows.set(name, { phase: 'done', list, error: undefined, checkedAt: Date.now(), branch, view, limit, seq });
           notify();
           return list;
         } catch (error) {
           // Whatever the row was painting (a previous list or the stale paint) stays visible next to the
           // error, so a failed refresh does not blank what the profile already knew.
           const current = store.rows.get(name);
-          store.rows.set(name, { phase: 'error', list: current?.list, error, checkedAt: Date.now(), branch });
+          if (current === undefined || current.seq !== seq) return undefined;
+          store.rows.set(name, { phase: 'error', list: current?.list, error, checkedAt: Date.now(), branch, view, limit, seq });
           notify();
           return undefined;
         }
       }
       /** The last list the host read for this row, whatever its age; undefined when it has none. */
-      async function requestCachedList(name, branch) {
+      async function requestCachedList(name, branch, view, limit) {
         const query = '?name=' + encodeURIComponent(name) + '&stale=1'
-          + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch));
+          + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch))
+          + '&view=' + encodeURIComponent(view)
+          + (limit === undefined ? '' : '&limit=' + String(limit));
         try {
           return await request('/versions' + query);
         } catch {
@@ -907,6 +965,33 @@ window.__ModuleLoader__.load({
       const badgeOf = (text, tone) => h('span', { className: 'gitv-badge', ...(tone === undefined || tone === 'neutral' ? {} : { 'data-tone': tone }) }, text);
       const spinnerOf = () => h('span', { className: 'gitv-spinner', 'aria-hidden': true });
       const noteOf = (text, tone) => h('p', { className: 'gitv-note', ...(tone === undefined ? {} : { 'data-tone': tone }) }, text);
+      /** The same-repository packages of one row: name, installed version, commit and sync state. */
+      function SatelliteList(props) {
+        const { row } = props;
+        const tr = trOf(props);
+        const list = Array.isArray(row?.satellites) ? row.satellites : [];
+        if (list.length === 0) return null;
+        return h('div', { className: 'gitv-satellites', 'aria-label': tr('aria.satellites', { name: asText(row?.name) }) }, [
+          h('span', { key: 'title', className: 'gitv-sat-title' }, tr('sat.title')),
+          h('ul', { key: 'list', className: 'gitv-sat-list' }, list.map(satellite => {
+            const version = satellite?.version;
+            const tone = version === null || version === undefined ? 'missing' : (satellite?.synced === true ? 'synced' : 'behind');
+            const label = tone === 'missing' ? tr('sat.missing') : tone === 'synced' ? tr('sat.synced') : tr('sat.behind');
+            const commit = shortSha(satellite?.installedCommit);
+            return h('li', { key: asText(satellite?.name), className: 'gitv-sat', title: tr('sat.hint') }, [
+              h('span', { key: 'name', className: 'gitv-sat-name' }, asText(satellite?.name)),
+              h('span', { key: 'version', className: 'gitv-muted' }, tr('installed', { version: asText(version ?? '—') })),
+              commit.length === 0 ? null : h('span', { key: 'sha', className: 'gitv-muted' }, commit),
+              h('span', {
+                key: 'badge',
+                className: 'gitv-badge',
+                ...(tone === 'synced' ? {} : { 'data-tone': tone === 'missing' ? 'danger' : 'warn' }),
+              }, label),
+            ]);
+          })),
+        ]);
+      }
+
 
       /**
        * The unfolded version list. Its empty, loading and failed states are separate on purpose: a failed read must not
@@ -918,7 +1003,7 @@ window.__ModuleLoader__.load({
         if (entry === undefined) return loadingNote;
         const list = entry.list;
         const failed = entry.phase === 'error';
-        const retryButton = () => buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true, branch: entry.branch }); } }, tr('action.retry'));
+        const retryButton = () => buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true, branch: entry.branch, view: entry.view }); } }, tr('action.retry'));
         if (list === undefined) {
           if (!failed) return loadingNote;
           return h('div', { className: 'gitv-note', 'data-tone': 'error', role: 'status' }, [
@@ -931,7 +1016,26 @@ window.__ModuleLoader__.load({
         // The branch switcher a git GUI offers: reading one branch explicitly is the way back to a
         // branch the automatic plan stopped following after a switch pinned the spec to a commit.
         const heads = Array.isArray(list?.heads) ? list.heads : [];
-        if (heads.length > 1) {
+        // Which sources the list shows. Only a repository with releases has anything to choose: a
+        // tagless one reads the same commits in every view.
+        const view = viewOf(entry?.view) ?? viewOf(list?.view) ?? 'all';
+        if (list?.hasTags === true) {
+          children.push(h('div', { key: 'views', className: 'gitv-branchbar' }, [
+            h('span', { key: 'label', className: 'gitv-branchbar-label' }, tr('view.label')),
+            h('select', {
+              key: 'select',
+              className: 'gitv-select',
+              value: view,
+              'aria-label': tr('aria.viewOf', { name: row.name }),
+              onChange: event => { void loadVersions(row.name, { branch: entry?.branch, view: event.target.value }); },
+            }, [
+              h('option', { key: 'all', value: 'all' }, tr('view.all')),
+              h('option', { key: 'tags', value: 'tags' }, tr('view.tags')),
+              h('option', { key: 'commits', value: 'commits' }, tr('view.commits')),
+            ]),
+          ]));
+        }
+        if (heads.length > 1 && view !== 'tags') {
           const selected = typeof list?.requestedBranch === 'string' ? list.requestedBranch : '';
           // Name the branches the automatic plan actually read, so "automatic" is not a mystery.
           const tracked = (Array.isArray(list?.branches) ? list.branches : []).slice(0, 3);
@@ -943,7 +1047,7 @@ window.__ModuleLoader__.load({
               className: 'gitv-select',
               value: selected,
               'aria-label': tr('aria.branchOf', { name: row.name }),
-              onChange: event => { void loadVersions(row.name, { branch: event.target.value }); },
+              onChange: event => { void loadVersions(row.name, { branch: event.target.value, view }); },
             }, [
               h('option', { key: 'auto', value: '' }, autoLabel),
               ...heads.map(name => h('option', { key: name, value: name }, name === list.defaultBranch ? tr('branch.default', { name }) : name)),
@@ -966,6 +1070,16 @@ window.__ModuleLoader__.load({
             versions.map(version => h(VersionRow, { key: String(version?.version ?? '') + ':' + shortSha(version?.commit), row, version, current: currentOf(row), t: tr, onSwitch }))));
           if (typeof list?.omitted === 'number' && list.omitted > 0) children.push(noteOf(tr('list.omitted', { count: list.omitted })));
           if (list?.hasTags === false) children.push(noteOf(tr('list.noTags')));
+          // "Show more" doubles this read's row limit; the saved maxVersions stays the starting point.
+          const shownLimit = Number.isInteger(list?.limit) && list.limit > 0 ? list.limit : 10;
+          if (list?.more === true && shownLimit < MAX_LIST_VERSIONS) {
+            const nextLimit = Math.min(MAX_LIST_VERSIONS, Math.max(shownLimit * 2, shownLimit + 10));
+            children.push(h('div', { key: 'more', className: 'gitv-more' }, buttonOf({
+              variant: 'outline',
+              disabled: loading,
+              onClick: () => { void loadVersions(row.name, { branch: entry.branch, view, limit: nextLimit }); },
+            }, tr('action.more'))));
+          }
         }
         return h('div', null, children);
       }
@@ -1047,7 +1161,7 @@ window.__ModuleLoader__.load({
               buttonOf({
                 key: 'check',
                 disabled: loading,
-                onClick: () => { setExpanded(true); void loadVersions(row.name, { refresh: true }); },
+                onClick: () => { setExpanded(true); void loadVersions(row.name, { refresh: true, view: entry?.view }); },
               }, tr('action.recheck')),
               buttonOf({
                 'aria-expanded': expanded,
@@ -1057,6 +1171,10 @@ window.__ModuleLoader__.load({
             ]),
           ]),
           h('p', { key: 'summary', className: 'gitv-summary' }, summary),
+          h(SatelliteList, { key: 'satellites', row, t: tr }),
+          typeof row.satelliteWarning === 'string' && row.satelliteWarning.length > 0
+            ? noteOf(tr('sat.warning', { reason: row.satelliteWarning }), 'warn')
+            : null,
           row.error !== null && row.error !== undefined
             ? noteOf(tr('row.error', { reason: asText(row.error.message ?? row.error.code) }), 'error')
             : null,
@@ -1064,7 +1182,7 @@ window.__ModuleLoader__.load({
           !expanded && entry !== undefined && entry.phase === 'error'
             ? h('div', { key: 'check-error', className: 'gitv-note', 'data-tone': 'error', role: 'status' }, [
               tr('list.error', { reason: asText(entry.error?.message ?? entry.error) }), ' ',
-              buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true }); } }, tr('action.retry')),
+              buttonOf({ key: 'retry', inline: true, variant: 'outline', onClick: () => { void loadVersions(row.name, { refresh: true, view: entry?.view }); } }, tr('action.retry')),
             ])
             : null,
           expanded ? h(VersionList, { key: 'versions', row, entry, t: tr, onSwitch: version => setDialog(version) }) : null,
@@ -1239,7 +1357,7 @@ window.__ModuleLoader__.load({
         const current = currentOf(row);
         const check = () => {
           setOpen(true);
-          void loadVersions(row.name, { refresh: true });
+          void loadVersions(row.name, { refresh: true, view: entry?.view });
         };
         const toggle = () => {
           setOpen(!open);
@@ -1263,6 +1381,10 @@ window.__ModuleLoader__.load({
           ]),
           row.error !== null && row.error !== undefined
             ? noteOf(tr('row.error', { reason: asText(row.error.message ?? row.error.code) }), 'error')
+            : null,
+          h(SatelliteList, { key: 'satellites', row, t: tr }),
+          typeof row.satelliteWarning === 'string' && row.satelliteWarning.length > 0
+            ? noteOf(tr('sat.warning', { reason: row.satelliteWarning }), 'warn')
             : null,
           // The card the page draws for registry versions, so a Git-sourced bundle reads the same: a
           // summary row carrying the installed version and commit, unfolding the switchable versions.
@@ -1301,6 +1423,32 @@ window.__ModuleLoader__.load({
         ]);
       }
 
+      /**
+       * One line per same-repository package that moved, was skipped, or failed. A switch reports them
+       * beside the main bundle instead of folding them into a generic success.
+       */
+      const satelliteNotesOf = (answer, tr) => {
+        const list = Array.isArray(answer?.satellites) ? answer.satellites : [];
+        const notes = [];
+        let syncedSha = '';
+        let failed = false;
+        for (const item of list) {
+          if (item?.skipped === true) { notes.push(tr('result.satelliteSkipped', { name: asText(item.name) })); continue; }
+          if (item?.error !== null && item?.error !== undefined) {
+            failed = true;
+            notes.push(tr('result.satelliteFailed', { name: asText(item.name), message: asText(item.error.message ?? item.error.code) }));
+          } else if (item?.unchanged !== true && typeof item?.to?.commit === 'string' && item.to.commit.length > 0) {
+            syncedSha = shortSha(item.to.commit);
+          }
+          if (item?.rollback !== null && item?.rollback !== undefined) {
+            notes.push(tr(item.rollback.ok === true ? 'result.satelliteRolledBack' : 'result.satelliteRollbackFailed', { name: asText(item.name) }));
+          }
+        }
+        if (syncedSha.length > 0 && !failed) notes.push(tr('result.satelliteSynced', { sha: syncedSha }));
+        for (const warning of Array.isArray(answer?.warnings) ? answer.warnings : []) notes.push(tr('result.warning', { text: asText(warning) }));
+        return notes;
+      };
+
       /** What a settled switch reads as. A restart-required answer is never reported as applied. */
       const outcomeOf = (answer, target, current, translate) => {
         const tr = translate === undefined ? t : translate;
@@ -1309,25 +1457,26 @@ window.__ModuleLoader__.load({
           ? ''
           : (answer.rollback.ok === true ? tr('result.rolledBack') : tr('result.rollbackFailed'));
         const nextStep = typeof answer.nextStep === 'string' && answer.nextStep.length > 0 ? tr('result.nextStep.' + answer.nextStep) : '';
+        const satelliteNotes = satelliteNotesOf(answer, tr).join(' ');
         if (answer.ok === true && answer.application !== 'failed' && answer.application !== 'cancelled') {
           if (answer.application === 'restart-required') {
             return {
               tone: 'warn',
               title: tr('result.restart', { version: asText(target?.version) }),
-              detail: [tr('result.restartDetail'), nextStep].filter(part => part.length > 0).join(' '),
+              detail: [tr('result.restartDetail'), satelliteNotes, nextStep].filter(part => part.length > 0).join(' '),
             };
           }
           return {
             tone: 'success',
             title: tr('result.success', { version: asText(target?.version) }),
-            detail: nextStep,
+            detail: [satelliteNotes, nextStep].filter(part => part.length > 0).join(' '),
           };
         }
         if (answer.application === 'cancelled') {
           return {
             tone: 'warn',
             title: tr('result.cancelled'),
-            detail: [tr('result.cancelledDetail'), rollbackNote].filter(part => part.length > 0).join(' '),
+            detail: [tr('result.cancelledDetail'), rollbackNote, satelliteNotes].filter(part => part.length > 0).join(' '),
           };
         }
         return {
@@ -1337,6 +1486,7 @@ window.__ModuleLoader__.load({
             errorText(answer.error, tr),
             tr('result.detail', { version: asText(current?.version) }),
             rollbackNote,
+            satelliteNotes,
             nextStep,
           ].filter(part => part.length > 0).join(' '),
         };
@@ -1370,6 +1520,8 @@ window.__ModuleLoader__.load({
         const [cancelState, setCancelState] = React.useState('idle');
         const [cancelNote, setCancelNote] = React.useState(undefined);
         const [logOpen, setLogOpen] = React.useState(false);
+        const [satelliteSkips, setSatelliteSkips] = React.useState({});
+        const satellites = Array.isArray(row?.satellites) ? row.satellites : [];
         const [titleId] = React.useState(() => { dialogSeq += 1; return 'gitv-dialog-title-' + String(dialogSeq); });
         const rootRef = React.useRef(null);
         // Captured during the render that the click schedules, while the trigger still holds focus.
@@ -1478,6 +1630,10 @@ window.__ModuleLoader__.load({
           // target commit is not in the list the Host re-reads for the switch.
           if (typeof version?.branch === 'string' && version.branch !== '') body.branch = version.branch;
           if (builds.length > 0) body.approvedBuilds = builds;
+          // Only the packages the person unchecked are left behind; the Host reads the plan itself, so
+          // this list is a display hint rather than the switch's source of truth.
+          const skippedSatellites = satellites.filter(item => satelliteSkips[item.name] === true).map(item => asText(item.name));
+          if (skippedSatellites.length > 0) body.skipSatellites = skippedSatellites;
           // Switching this very bundle unloads the page that would draw the progress, so the note goes
           // onto <body> instead and outlives the module until the next activation removes it.
           const selfSwitch = isSelfRow(row.name);
@@ -1530,6 +1686,27 @@ window.__ModuleLoader__.load({
             h('span', { key: 'arrow', className: 'gitv-arrow', 'aria-hidden': true }, '→'),
             h('span', { key: 'to' }, asText(version?.version) + ' (' + shortSha(version?.commit) + ')'),
           ]));
+          if (satellites.length > 0) {
+            bodyParts.push(h('div', { key: 'satellites', className: 'gitv-sat-check' }, [
+              h('p', { key: 'text', className: 'gitv-sat-check-label' }, tr('dialog.satellites', {
+                names: satellites.map(item => asText(item.name)).join('、'),
+                sha: shortSha(version?.commit),
+              })),
+              h('ul', { key: 'list', className: 'gitv-builds' }, satellites.map(item => h('li', { key: asText(item.name) },
+                h('label', { className: 'gitv-check' }, [
+                  h('input', {
+                    key: 'box',
+                    type: 'checkbox',
+                    checked: satelliteSkips[item.name] !== true,
+                    onChange: event => setSatelliteSkips(previous => ({ ...previous, [item.name]: !event.target.checked })),
+                  }),
+                  h('span', { key: 'label' }, tr('dialog.syncSatellite', {
+                    name: asText(item.name),
+                    sha: shortSha(item.installedCommit) || '—',
+                  })),
+                ])))),
+            ]));
+          }
           bodyParts.push(h('p', { key: 'offline' }, tr('dialog.offlineNote')));
           if (isSelfRow(row.name)) bodyParts.push(noteOf(tr('self.confirm'), 'warn'));
           if (compatibility.kind === 'unknown') bodyParts.push(noteOf(tr('dialog.compatUnknown'), 'warn'));
@@ -1935,7 +2112,9 @@ window.__ModuleLoader__.load({
           formatRelativeTime, shortSha, dateText, summaryOf, failureText, canSwitch, switchBlockedReason,
           pendingBuildSelection, buildNameOf, versionBadge, compatibilityOf, sortVersions, compareSemver, parseSemver,
           errorText, outcomeOf, newRequestId, closeEvents, openEvents, ERROR_KEYS, FAILURE_KEYS, CHANNEL_KEYS,
-          CSS, GitVersionsTab, CacheBar, formatBytes, GitVersionsDetailSection, DetailBody, GitRowView, VersionList, VersionRow, SwitchDialog,
+          CSS, GitVersionsTab, CacheBar, formatBytes, GitVersionsDetailSection, DetailBody, GitRowView, SatelliteList, VersionList, VersionRow, SwitchDialog,
+          VERSION_VIEWS, viewOf,
+          satelliteNotesOf,
           ConfigPanel, CONFIG_FIELDS, CONFIG_FALLBACK, CONFIG_FIELD_BY_KEY, CONFIG_ROW_ID, MIB,
           bytesToMiB, mibToBytes, normalizeConfigDraft, configValueOf, configTextOf, configSummaryOf, cacheDirTextOf,
         },

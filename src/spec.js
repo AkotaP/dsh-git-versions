@@ -119,13 +119,25 @@ export function parseGitSource(raw) {
 }
 
 /**
+ * The address pnpm accepts for this source, without the commit: a codeload tarball URL names a
+ * snapshot, so it is rewritten to the GitHub shorthand that names the same repository.
+ * @param {ReturnType<typeof parseGitSource>} source
+ * @returns {string}
+ */
+function installableBase(source) {
+  const tarball = /^codeload\.github\.com\/([^/]+\/[^/]+)\/tar\.gz\//i.exec(source.origin ?? '');
+  if (tarball !== null) return 'github:' + tarball[1];
+  return source.transport === 'ssh' ? source.url : `git+${source.url}`;
+}
+
+/**
  * The install spec that pins one commit of the same repository directory the source names.
  * @param {ReturnType<typeof parseGitSource>} source
  * @param {string} commit
  * @returns {string}
  */
 export function pinnedSpec(source, commit) {
-  const base = source.transport === 'ssh' ? source.url : `git+${source.url}`;
+  const base = installableBase(source);
   const path = source.subdir === undefined || source.subdir === null ? '' : `&path:${source.subdir}`;
   return `${base}#${commit}${path}`;
 }
@@ -136,7 +148,7 @@ export function pinnedSpec(source, commit) {
  * @returns {string}
  */
 export function floatingSpec(source) {
-  return source.transport === 'ssh' ? source.url : `git+${source.url}`;
+  return installableBase(source);
 }
 
 /**
@@ -147,4 +159,31 @@ export function floatingSpec(source) {
  */
 export function sameOrigin(a, b) {
   return a.origin.toLowerCase() === b.origin.toLowerCase() && (a.subdir ?? '') === (b.subdir ?? '');
+}
+
+/**
+ * The canonical identity of the repository a source comes from: lower-case host and path, without
+ * the protocol or the codeload wrapping. The same repository is saved as `github:owner/repo`,
+ * `git+https://github.com/owner/repo.git`, `git@github.com:owner/repo` or a codeload tarball
+ * URL depending on who wrote the dependency, and all of them have to compare equal.
+ * @param {{ origin: string }} source
+ * @returns {string}
+ */
+export function canonicalOrigin(source) {
+  const origin = String(source?.origin ?? '').toLowerCase();
+  const tarball = /^codeload\.github\.com\/([^/]+\/[^/]+)\/tar\.gz\//.exec(origin);
+  if (tarball !== null) return `github.com/${tarball[1]}`;
+  return origin.replace(/^www\./, '');
+}
+
+/**
+ * Whether two sources come from the same Git repository, whatever directory and transport each
+ * uses. `sameOrigin` compares package directories; this compares repositories, which is what a
+ * satellite group needs.
+ * @param {{ origin: string }} a
+ * @param {{ origin: string }} b
+ * @returns {boolean}
+ */
+export function sameRepository(a, b) {
+  return canonicalOrigin(a) === canonicalOrigin(b);
 }

@@ -10,7 +10,9 @@ import z from '@deepseek-ai/schemastery';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { declaredDependencies, installedCommits } from './src/profile.js';
 import { RepositoryCache } from './src/repository.js';
+import { planSatellites } from './src/satellites.js';
 import { parseGitSource } from './src/spec.js';
 import { SwitchExecutor } from './src/switch.js';
 import { VersionResolver } from './src/versions.js';
@@ -101,49 +103,6 @@ function liveConfig(config) {
 }
 
 /**
- * The dependencies the profile manifest declares right now. A bundle the manager still lists is
- * only trusted while its name is here: an uninstall whose manifest write has not landed yet would
- * otherwise leave a switchable row for a package that is gone. `undefined` means the manifest could
- * not be read, in which case the manager's own verdict is used unchanged.
- * @param {string} profileDir
- * @returns {Record<string, unknown> | undefined}
- */
-function declaredDependencies(profileDir) {
-  try {
-    const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
-    const dependencies = manifest?.dependencies;
-    return dependencies !== null && typeof dependencies === 'object' ? dependencies : {};
-  } catch { return undefined; }
-}
-
-/**
- * The exact commit pnpm installed for each dependency, read from pnpm's own module manifest.
- * The value is a best-effort fact used for display and rollback; a profile written by another
- * package manager simply has no map, and the UI then shows the version without a commit.
- * @param {string} profileDir
- * @returns {Map<string, string>}
- */
-function installedCommits(profileDir) {
-  const commits = new Map();
-  let doc;
-  try { doc = JSON.parse(readFileSync(join(profileDir, 'node_modules', '.modules.yaml'), 'utf8')); }
-  catch { return commits; }
-  const hoisted = doc?.hoistedLocations;
-  if (hoisted === null || typeof hoisted !== 'object') return commits;
-  for (const key of Object.keys(hoisted)) {
-    // A scoped name itself contains one @, so the name ends at the @ that precedes the spec.
-    const match = /^((?:@[^/]+\/)?[^@]+)@(.+)$/.exec(key);
-    if (match === null) continue;
-    const [, dependency, spec] = match;
-    const sha = /#([0-9a-f]{40})$/i.exec(spec)?.[1]
-      ?? /\/(?:tar\.gz|tarball)\/([0-9a-f]{40})/i.exec(spec)?.[1]
-      ?? /\/([0-9a-f]{40})(?:$|[/#])/i.exec(spec)?.[1];
-    if (sha !== undefined) commits.set(dependency, sha.toLowerCase());
-  }
-  return commits;
-}
-
-/**
  * This bundle's own package name. The page needs it because switching this very plugin unloads
  * the client half mid-request, and the page keeps the progress visible outside React for exactly
  * that one row.
@@ -218,6 +177,20 @@ export function apply(ctx, rawConfig) {
       if (declared !== undefined && !Object.hasOwn(declared, bundle.name)) continue;
       const source = parseGitSource(bundle.source ?? '');
       if (source === undefined) continue;
+      // The manifest of the installed copy is what decides "same commit"; pnpm's module manifest is
+      // the primary source, and a spec that pins a commit answers when the profile has no such map.
+      const installedCommit = commits.get(bundle.name) ?? source.pinned ?? null;
+      // Same-repository packages are read on every overview: the profile holds tens of top-level
+      // dependencies, so re-reading them costs microseconds and the page never shows a stale plan.
+      const plan = planSatellites(profileDir, bundle.name, source, commits);
+      const satellites = plan.satellites.map(satellite => ({
+        name: satellite.name,
+        spec: satellite.spec,
+        subdir: satellite.subdir,
+        version: satellite.version,
+        installedCommit: satellite.installedCommit,
+        synced: installedCommit !== null && satellite.installedCommit === installedCommit,
+      }));
       rows.push({
         name: bundle.name,
         version: bundle.version ?? null,
@@ -234,7 +207,9 @@ export function apply(ctx, rawConfig) {
           pinned: source.pinned ?? null,
           transport: source.transport,
         },
-        installedCommit: commits.get(bundle.name) ?? null,
+        installedCommit,
+        satellites,
+        satelliteWarning: plan.warning,
         error: bundle.error === undefined ? null : { code: bundle.error.code ?? 'unknown', message: bundle.error.diagnostic ?? '' },
         __source: source,
       });
@@ -262,7 +237,13 @@ export function apply(ctx, rawConfig) {
     return row === undefined ? undefined : { ...row, git: row.__source };
   }
 
-  const switcher = new SwitchExecutor({ pluginManager: undefined, versions, runtimeVersion: runtimeVersion ?? '0.0.0', logger });
+  const switcher = new SwitchExecutor({
+    pluginManager: undefined, versions, runtimeVersion: runtimeVersion ?? '0.0.0', logger,
+    profileDir, profileContext,
+    // Reuse the page's install stream: the dialog already listens for these events and filters by
+    // its own request id, so satellite output lands in the same log as the main bundle's.
+    emit: (type, payload) => ctx.emit(type, payload),
+  });
   const switchBundle = switcher.switchBundle.bind(switcher);
   switcher.switchBundle = async (row, request) => {
     const pluginManager = ctx.get('pluginManager');

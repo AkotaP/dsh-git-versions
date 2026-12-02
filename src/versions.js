@@ -14,6 +14,23 @@ import { isSemverTag } from './spec.js';
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 /** How many branches one listing walks: each costs a shallow fetch and a manifest read per commit. */
 const MAX_BRANCHES = 4;
+/** The most rows one read may ask for, matching the settings form's own ceiling for `maxVersions`. */
+const MAX_LIST_VERSIONS = 500;
+
+/**
+ * What a listing shows: `all` (tags plus the tracked branch), `tags` (releases only, no branch read)
+ * or `commits` (the tracked branch only, default branch included even when tags exist).
+ */
+export const VERSION_VIEWS = ['all', 'tags', 'commits'];
+
+/**
+ * One accepted view, with anything else reading as `all` so a stale page cannot break the route.
+ * @param {unknown} value
+ * @returns {'all' | 'tags' | 'commits'}
+ */
+export function normalizeVersionView(value) {
+  return typeof value === 'string' && VERSION_VIEWS.includes(value) ? value : 'all';
+}
 
 /** @param {string} version */
 export function parseSemver(version) {
@@ -249,6 +266,26 @@ export function collapseVersions(entries) {
 }
 
 /**
+ * Collapse one branch's walked commits that share a version: the newest commit wins, except that
+ * the installed commit wins over it, so the row marked "current" is the commit the profile runs.
+ * The collapse lives here (not in the cached part) because the installed commit changes without
+ * the walked data changing.
+ * @param {any[]} rows newest first
+ * @param {string | null | undefined} installedCommit
+ * @returns {any[]}
+ */
+export function collapseBranchRows(rows, installedCommit) {
+  /** @type {Map<string, any>} */
+  const kept = new Map();
+  for (const row of rows) {
+    const current = kept.get(row.version);
+    if (current === undefined) { kept.set(row.version, row); continue; }
+    if (row.commit === installedCommit && current.commit !== installedCommit) kept.set(row.version, row);
+  }
+  return [...kept.values()];
+}
+
+/**
  * A manifest's install-time scripts, which pnpm may ask the user to approve.
  * @param {Record<string, unknown>} manifest
  * @returns {boolean}
@@ -275,6 +312,10 @@ export class VersionResolver {
     this.cache = new Map();
     /** @type {Map<string, { at: number, refs: ReturnType<typeof parseLsRemote> }>} */
     this.refs = new Map();
+    /** Verified release rows, so a view or branch switch never fetches the same tags again. */
+    this.tagParts = new Map();
+    /** Walked commits of one branch, so automatic and explicit reads of that branch share them. */
+    this.branchParts = new Map();
     this.applyConfig();
   }
 
@@ -290,6 +331,17 @@ export class VersionResolver {
   }
 
   /**
+   * The row limit one read asks for. The saved `maxVersions` is the starting point; the page's
+   * "show more" raises it for that read only, up to the same ceiling the settings form allows.
+   * @param {{ limit?: number }} [options]
+   * @returns {number}
+   */
+  limitOf(options) {
+    const requested = Number.isInteger(options?.limit) && options.limit > 0 ? options.limit : this.maxVersions;
+    return Math.min(Math.max(1, requested), MAX_LIST_VERSIONS);
+  }
+
+  /**
    * The key names every local fact a listing depends on, so a spec that names another branch, a
    * branch a switch remembered, or another installed commit never reuses this list.
    * @param {any} source
@@ -297,21 +349,44 @@ export class VersionResolver {
    * @param {string | undefined} hint
    * @param {string | null | undefined} installedCommit
    */
-  cacheKey(source, prerelease, hint, installedCommit, requested) {
+  cacheKey(source, prerelease, hint, installedCommit, requested, view, limit) {
     // An explicit branch is read on its own: the remembered branch and the installed commit only
-    // shape the automatic plan, so they must not invalidate that branch's cached list.
+    // shape the automatic plan, so they must not invalidate that branch's cached list. The view and
+    // the row limit are part of the key because they change which rows are read at all.
     if (typeof requested === 'string' && requested !== '') {
-      return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable', 'branch:' + requested].join('#');
+      return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable', 'branch:' + requested, 'view:' + view, 'limit:' + limit].join('#');
     }
     return [source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable',
-      source.ref ?? '', hint ?? '', installedCommit ?? ''].join('#');
+      source.ref ?? '', hint ?? '', installedCommit ?? '', 'view:' + view, 'limit:' + limit].join('#');
   }
 
-  /** Drop every cached list, memory and disk, so an explicit refresh really goes to the remote. */
+  /** Drop every cached list and data part, memory and disk, so an explicit refresh really goes to the remote. */
   clear() {
     this.cache.clear();
     this.refs.clear();
+    this.tagParts.clear();
+    this.branchParts.clear();
     return this.repository.clearListCache?.() ?? Promise.resolve();
+  }
+
+  /**
+   * A cache-part key: the repository directory plus whatever makes that part distinct.
+   * @param {...string} parts
+   */
+  partKey(...parts) {
+    return parts.join('\u0000');
+  }
+
+  /** Drop one repository's data parts, so a manual refresh really re-reads it. */
+  dropRepository(origin) {
+    const prefix = String(origin) + '\u0000';
+    for (const key of [...this.tagParts.keys()]) if (key.startsWith(prefix)) this.tagParts.delete(key);
+    for (const key of [...this.branchParts.keys()]) if (key.startsWith(prefix)) this.branchParts.delete(key);
+  }
+
+  /** Whether a cached part is still inside the configured window. */
+  partFresh(part) {
+    return part !== undefined && Date.now() - part.at < this.indexTtlMs;
   }
 
   /**
@@ -323,7 +398,8 @@ export class VersionResolver {
     return {
       name: '', url: source.url, subdir: source.subdir ?? null,
       fetchedAt: Date.now(), hasTags: false, defaultBranch: null, branches: [],
-      heads: [], requestedBranch: null,
+      heads: [], requestedBranch: null, view: normalizeVersionView(options?.view),
+      limit: this.limitOf(options), more: false,
       installedVersion: options.installedVersion ?? null, installedCommit: options.installedCommit ?? null,
       versions: [], omitted: 0, failure: null,
     };
@@ -396,15 +472,17 @@ export class VersionResolver {
    * already knows while a fresh read runs. Memory first, then the persisted file; undefined when
    * this profile has never read that repository (or that branch).
    * @param {any} source
-   * @param {{ includePrerelease?: boolean, branch?: string, installedVersion?: string, installedCommit?: string | null }} [options]
+   * @param {{ includePrerelease?: boolean, branch?: string, view?: 'all' | 'tags' | 'commits', installedVersion?: string, installedCommit?: string | null }} [options]
    * @returns {Promise<any | undefined>}
    */
   async cached(source, options = {}) {
     this.applyConfig();
     const prerelease = options.includePrerelease === true || this.includePrerelease;
     const requested = typeof options.branch === 'string' && options.branch !== '' ? options.branch : undefined;
+    const view = normalizeVersionView(options.view);
+    const limit = this.limitOf(options);
     const hint = await this.repository.branchHint?.(source);
-    const key = this.cacheKey(source, prerelease, hint, options.installedCommit, requested);
+    const key = this.cacheKey(source, prerelease, hint, options.installedCommit, requested, view, limit);
     const memory = this.cache.get(key);
     if (memory !== undefined) return this.markInstalled(memory.list, options);
     const stored = await this.repository.readListCache?.(key);
@@ -415,15 +493,17 @@ export class VersionResolver {
   /**
    * The versions one repository offers.
    * @param {any} source
-   * @param {{ refresh?: boolean, includePrerelease?: boolean, signal?: AbortSignal, installedVersion?: string, installedCommit?: string | null }} [options]
+   * @param {{ refresh?: boolean, includePrerelease?: boolean, view?: 'all' | 'tags' | 'commits', signal?: AbortSignal, installedVersion?: string, installedCommit?: string | null }} [options]
    * @returns {Promise<any>}
    */
   async list(source, options = {}) {
     this.applyConfig();
     const prerelease = options.includePrerelease === true || this.includePrerelease;
     const requested = typeof options.branch === 'string' && options.branch !== '' ? options.branch : undefined;
+    const view = normalizeVersionView(options.view);
+    const limit = this.limitOf(options);
     const hint = await this.repository.branchHint?.(source);
-    const key = this.cacheKey(source, prerelease, hint, options.installedCommit, requested);
+    const key = this.cacheKey(source, prerelease, hint, options.installedCommit, requested, view, limit);
     const cached = this.cache.get(key);
     if (cached !== undefined && options.refresh !== true && Date.now() - cached.at < this.indexTtlMs) {
       return this.markInstalled(cached.list, options);
@@ -437,7 +517,11 @@ export class VersionResolver {
     }
     let refs;
     try {
-      if (options.refresh === true) this.refs.delete(source.origin);
+      if (options.refresh === true) {
+        // A manual check must really re-read everything, not just the ref list: the data parts go too.
+        this.refs.delete(source.origin);
+        this.dropRepository(source.origin);
+      }
       refs = await this.refsOf(source, options);
     } catch (error) {
       const failure = error instanceof GitError
@@ -454,8 +538,10 @@ export class VersionResolver {
     const explicit = requested !== undefined && plan.names.length === 1 && plan.names[0] === requested;
     const base = {
       ...this.emptyList(source, options),
-      fetchedAt: Date.now(), defaultBranch: plan.defaultBranch, branches: plan.names,
-      heads, requestedBranch: explicit ? requested : null,
+      fetchedAt: Date.now(), defaultBranch: plan.defaultBranch,
+      // A tags view reads no branch at all, so it does not claim any as followed.
+      branches: view === 'tags' ? [] : plan.names,
+      heads, requestedBranch: explicit ? requested : null, view,
     };
     const tagCandidates = refs.tags
       .map(tag => ({ ...tag, semver: isSemverTag(tag.name) }))
@@ -463,115 +549,185 @@ export class VersionResolver {
       .filter(tag => prerelease || tag.semver.prerelease === false)
       .sort((a, b) => compareSemver(b.semver.version, a.semver.version));
     base.hasTags = refs.tags.some(tag => isSemverTag(tag.name) !== undefined);
+    // Which branches to read: a tags view reads none, a commits view reads the tracked branch even
+    // when releases exist (that is exactly the untagged history a tag list hides), and the mixed
+    // view keeps the old rule of skipping the default branch when releases cover it.
+    const walk = view === 'tags'
+      ? []
+      : view === 'commits' ? plan.names
+        : explicit || !base.hasTags ? plan.names : plan.names.filter(name => name !== plan.defaultBranch);
     /** @type {any[]} */
-    let versions = [];
-    let omitted = 0;
-    if (tagCandidates.length > 0) {
-      versions = await this.verifyTags(source, tagCandidates.slice(0, this.maxVersions), options);
-      omitted = Math.max(0, tagCandidates.length - this.maxVersions);
-    }
-    // A release tag is what a tag-carrying repository lists, and its default branch would only
-    // repeat points already covered, so that branch is walked only for a repository without
-    // releases. A branch the spec names, or the one a switch came from, is always worth reading.
-    const walk = explicit || !base.hasTags ? plan.names : plan.names.filter(name => name !== plan.defaultBranch);
+    let branchRows = [];
+    /** Whether a walked branch had commits beyond the window this read asked for. */
+    let branchesTruncated = false;
     /** @type {{ kind: string, message: string } | null} */
     let branchFailure = null;
     for (const branch of walk) {
       try {
-        for (const row of await this.verifyBranch(source, branch, options)) {
-          if (versions.some(version => version.commit === row.commit)) continue;
-          versions.push(row);
-        }
+        const tip = refs.branches.find(item => item.name === branch)?.sha ?? '';
+        // Reuse the branch's walked commits; the installed commit only shapes the collapse, so the
+        // same branch is not re-read when the automatic plan and an explicit choice land on it.
+        const part = await this.branchRowsOf(source, branch, tip, limit, options);
+        for (const row of collapseBranchRows(part.rows.slice(0, limit), options.installedCommit)) branchRows.push(row);
+        branchesTruncated = branchesTruncated || part.truncated;
       } catch (error) {
         branchFailure ??= error instanceof GitError
           ? { kind: error.kind, message: error.message }
           : { kind: 'unknown', message: error instanceof Error ? error.message : String(error) };
       }
     }
-    if (versions.length > this.maxVersions) {
-      omitted += versions.length - this.maxVersions;
-      versions = versions.slice(0, this.maxVersions);
+    // A commit a release already names needs no branch row, and dropping it before the budget is
+    // what keeps a tag commit from occupying a slot as a duplicate branch row.
+    if (view !== 'commits') {
+      const taggedCommits = new Set(tagCandidates.map(tag => tag.sha));
+      branchRows = branchRows.filter(row => !taggedCommits.has(row.commit));
+    }
+    // The tracked commits decide how much room the tags get. The other order trimmed the combined
+    // list, which dropped branch rows entirely on a repository with many tags.
+    let omitted = 0;
+    if (branchRows.length > limit) {
+      omitted += branchRows.length - limit;
+      branchRows = branchRows.slice(0, limit);
+    }
+    /** @type {any[]} */
+    let versions = [];
+    /** Whether releases beyond the tag budget exist, which is what "show more" would read next. */
+    let tagMore = false;
+    if (view !== 'commits' && tagCandidates.length > 0) {
+      const tagBudget = Math.max(0, limit - branchRows.length);
+      tagMore = tagCandidates.length > tagBudget;
+      versions = await this.tagRowsOf(source, tagCandidates, tagBudget, prerelease, options);
+      omitted += Math.max(0, tagCandidates.length - tagBudget);
+    }
+    const seen = new Set(versions.map(version => version.commit));
+    for (const row of branchRows) {
+      if (seen.has(row.commit)) continue;
+      seen.add(row.commit);
+      versions.push(row);
     }
     base.omitted = omitted;
     base.versions = versions;
+    // "Show more" is offered when either source still holds rows this read left out: an unlisted
+    // release, or commits older than the branch window this read asked for.
+    base.more = (view !== 'commits' && tagMore) || (view !== 'tags' && branchesTruncated);
     if (base.failure === null && branchFailure !== null) base.failure = branchFailure;
     const at = Date.now();
     this.cache.set(key, { at, list: base });
-    await this.repository.writeListCache?.(key, { at, list: base });
+    // Only the configured page size is persisted: an expanded list is a one-off read, and letting
+    // every step rewrite the on-disk cache would grow it by one entry per click.
+    if (limit === this.maxVersions) await this.repository.writeListCache?.(key, { at, list: base });
     return this.markInstalled(base, options);
   }
 
   /**
-   * Read each tag's manifest, two at a time, and build one row per distinct commit.
-   * @param {any} source @param {any[]} candidates @param {{ signal?: AbortSignal }} options
+   * The verified rows of the newest releases, read incrementally: a view or branch switch that
+   * asks for the same releases reuses this part instead of fetching every tag again.
+   * @param {any} source
+   * @param {any[]} candidates tag candidates, newest first
+   * @param {number} budget how many candidates this read wants
+   * @param {boolean} prerelease
+   * @param {{ signal?: AbortSignal }} options
+   * @returns {Promise<any[]>}
    */
-  async verifyTags(source, candidates, options) {
-    /** @type {Map<string, any>} */
+  async tagRowsOf(source, candidates, budget, prerelease, options) {
+    const key = this.partKey(source.origin, source.subdir ?? '', prerelease ? 'pre' : 'stable');
+    const signature = candidates.map(candidate => candidate.name + '@' + candidate.sha).join(',');
+    let part = this.tagParts.get(key);
+    // A moved, added or removed tag changes the candidate list, so the cached rows no longer line up.
+    if (!this.partFresh(part) || part.signature !== signature) {
+      part = { at: Date.now(), signature, rows: [] };
+      this.tagParts.set(key, part);
+    }
+    const wanted = Math.min(budget, candidates.length);
+    if (part.rows.length < wanted) {
+      const rows = await this.verifyTagSlice(source, candidates.slice(part.rows.length, wanted), options);
+      part.rows.push(...rows);
+      part.at = Date.now();
+    }
+    return collapseVersions(part.rows.slice(0, wanted)).sort((a, b) => compareSemver(b.version, a.version));
+  }
+
+  /**
+   * Verify one slice of tag candidates, two at a time, keeping one row per candidate in candidate
+   * order so a later, larger read reuses the verified prefix.
+   * @param {any} source @param {any[]} candidates @param {{ signal?: AbortSignal }} options
+   * @returns {Promise<any[]>}
+   */
+  async verifyTagSlice(source, candidates, options) {
+    if (candidates.length === 0) return [];
+    /** @type {Map<string, string>} */
     const commits = new Map();
-    /** @type {any[]} */
-    const rows = [];
-    const queue = [...candidates];
+    const rows = new Array(candidates.length);
+    let next = 0;
     const worker = async () => {
       for (;;) {
-        const candidate = queue.shift();
-        if (candidate === undefined) return;
+        const index = next;
+        next += 1;
+        if (index >= candidates.length) return;
+        const candidate = candidates[index];
         const tagRef = `refs/tags/${candidate.name}`;
         try {
           const commit = commits.get(candidate.sha) ?? await this.repository.fetchRef(source, tagRef, { signal: options.signal });
           commits.set(candidate.sha, commit);
-          const row = await this.rowFor(source, commit, tagRef, candidate.semver, options);
-          rows.push(row);
+          rows[index] = await this.rowFor(source, commit, tagRef, candidate.semver, options);
         } catch (error) {
           // A tag that cannot be fetched still names a commit; show it, unverified, instead of dropping it.
           this.logger?.warn?.(`git-versions: could not verify tag ${candidate.name}: ${error instanceof Error ? error.message : String(error)}`);
-          rows.push({
+          rows[index] = {
             version: candidate.semver.version, commit: candidate.sha, ref: candidate.name,
             channel: candidate.semver.prerelease ? 'prerelease' : 'stable', publishedAt: undefined,
             manifestVersion: undefined, tagMismatch: false,
             compatibility: { compatible: true, unknown: true, runtimeVersion: this.runtimeVersion, requirements: {} },
             hasBuildScript: false, installed: false,
-          });
+          };
         }
       }
     };
     await Promise.all(Array.from({ length: Math.min(this.concurrency, candidates.length) }, worker));
-    return collapseVersions(rows).sort((a, b) => compareSemver(b.version, a.version));
+    return rows;
   }
 
   /**
-   * Read the newest commits of one branch and keep the point where each version appeared.
-   * @param {any} source @param {string} branch @param {{ signal?: AbortSignal }} options
+   * The walked commits of one branch, newest first, with their version rows. The part is keyed by
+   * repository, directory and branch only: the installed commit shapes the collapse at assembly,
+   * not the data, so a version switch — or an explicit and an automatic request naming the same
+   * branch — reuses it.
+   * @param {any} source @param {string} branch @param {string} tip
+   * @param {number} window how many newest commits this read wants
+   * @param {{ signal?: AbortSignal }} options
+   * @returns {Promise<{ rows: any[], truncated: boolean }>}
    */
-  async verifyBranch(source, branch, options) {
-    const limit = Math.min(this.maxVersions, 50);
+  async branchRowsOf(source, branch, tip, window, options) {
+    const key = this.partKey(source.origin, source.subdir ?? '', branch);
+    let part = this.branchParts.get(key);
+    const reusable = this.partFresh(part) && part.tip === tip;
+    if (reusable && part.window >= window) {
+      return { rows: part.rows, truncated: part.truncated || part.rows.length > window };
+    }
     // A branch that cannot be read is the caller's failure to report, not an empty branch: the
     // page must not say "no versions" when the read itself failed.
-    const commits = await this.repository.recentCommits(source, `refs/heads/${branch}`, limit, options);
+    const commits = await this.repository.recentCommits(source, `refs/heads/${branch}`, window, options);
+    const known = reusable ? new Map(part.rows.map(row => [row.commit, row])) : new Map();
     /** @type {any[]} */
     const rows = [];
     for (const entry of commits) {
+      const cached = known.get(entry.commit);
+      if (cached !== undefined) { rows.push(cached); continue; }
       try {
-        const row = await this.rowFor(source, entry.commit, undefined, undefined, options);
-        rows.push({ ...row, channel: 'branch', branch, publishedAt: entry.date });
+        const row = await this.rowFor(source, entry.commit, undefined, undefined, { ...options, publishedAt: entry.date });
+        rows.push({ ...row, channel: 'branch', branch });
       } catch (error) {
         this.logger?.warn?.(`git-versions: unreadable manifest at ${entry.commit}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    // Walking newest to oldest, the first commit of a version is the one to offer; the installed
-    // commit wins over it, so the row the page marks as current is the one the profile runs.
-    /** @type {Map<string, any>} */
-    const kept = new Map();
-    for (const row of rows) {
-      const current = kept.get(row.version);
-      if (current === undefined) { kept.set(row.version, row); continue; }
-      if (row.commit === options.installedCommit && current.commit !== options.installedCommit) kept.set(row.version, row);
-    }
-    return [...kept.values()];
+    const truncated = commits.length >= window;
+    this.branchParts.set(key, { at: Date.now(), tip, window, rows, truncated });
+    return { rows, truncated };
   }
 
   /**
    * One version row from one commit.
-   * @param {any} source @param {string} commit @param {string | undefined} tagRef @param {{ version: string, prerelease: boolean } | undefined} semver @param {{ signal?: AbortSignal }} options
+   * @param {any} source @param {string} commit @param {string | undefined} tagRef @param {{ version: string, prerelease: boolean } | undefined} semver @param {{ signal?: AbortSignal, publishedAt?: number }} options
    */
   async rowFor(source, commit, tagRef, semver, options) {
     const path = `${source.subdir === undefined ? '' : `${source.subdir}/`}package.json`;
@@ -590,7 +746,7 @@ export class VersionResolver {
     return {
       version, commit, ref: tagRef === undefined ? undefined : tagRef.replace(/^refs\/tags\//, ''),
       channel: prerelease ? 'prerelease' : 'stable',
-      publishedAt: await this.repository.commitDate(source, commit),
+      publishedAt: options.publishedAt ?? await this.repository.commitDate(source, commit),
       manifestVersion: typeof manifest?.version === 'string' ? manifest.version : undefined,
       tagMismatch: tagVersion !== undefined && tagVersion !== version,
       compatibility: manifest === undefined

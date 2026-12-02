@@ -1,6 +1,6 @@
 {
   "name": "dsh-git-versions",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "List, compare and switch the versions of Git-installed DSH bundles without hand-written commit SHAs",
   "type": "module",
   "main": "index.js",

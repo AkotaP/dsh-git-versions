@@ -182,6 +182,104 @@ test('不存在的来源返回 failure 而不是抛异常', async () => {
   assert.equal(list.subdir, null);
 });
 
+
+test('tag 与分支并存：混合视图、只看标签、只看提交各读各的', async () => {
+  const repo = state.fixture.repos.taggedBranches;
+  const source = sourceOf(repo, { ref: 'playground' });
+
+  const mixed = await state.resolver.list(source);
+  assert.deepEqual(mixed.branches, ['playground']);
+  assert.deepEqual(
+    mixed.versions.map(row => [row.version, row.channel]),
+    [['1.1.0', 'stable'], ['1.0.0', 'stable'], ['1.3.0', 'branch'], ['1.2.0', 'branch']],
+    '默认混合视图：tag 在前，被跟踪的分支提交随后',
+  );
+
+  const tags = await state.resolver.list(source, { view: 'tags' });
+  assert.deepEqual(tags.branches, [], '只看标签时不读任何分支');
+  assert.deepEqual(tags.versions.map(row => row.version), ['1.1.0', '1.0.0']);
+  assert.ok(tags.versions.every(row => row.channel !== 'branch'));
+
+  const commits = await state.resolver.list(source, { view: 'commits' });
+  // A commit view is the branch's history: the branch point (1.1.0) and its ancestors are commits
+  // on it too, and any of them is a valid target.
+  assert.deepEqual(commits.versions.map(row => row.version), ['1.3.0', '1.2.0', '1.1.0', '1.0.0']);
+  assert.ok(commits.versions.every(row => row.channel === 'branch'), '只看提交时不列 tag');
+  assert.equal(commits.hasTags, true, '仓库有 tag 也要能只看提交');
+  assert.equal(commits.view, 'commits');
+});
+
+test('有 tag 时提交视图也会读默认分支，混合视图仍然跳过它', async () => {
+  const repo = state.fixture.repos.taggedBranches;
+  const commits = await state.resolver.list(sourceOf(repo), { view: 'commits' });
+  assert.deepEqual(commits.branches, ['main']);
+  assert.deepEqual(commits.versions.map(row => row.version), ['1.1.0', '1.0.0'], '默认分支上的提交能看到');
+
+  const mixed = await state.resolver.list(sourceOf(repo));
+  assert.deepEqual(mixed.versions.map(row => row.channel), ['stable', 'stable'], '有 tag 时混合视图不重复读默认分支');
+});
+
+test('maxVersions 给被跟踪的分支留额度，不让 tag 挤掉分支行', async () => {
+  const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-view-max'), timeoutMs: 30000 });
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, maxVersions: 3 },
+  });
+  const repo = state.fixture.repos.taggedBranches;
+  const list = await resolver.list(sourceOf(repo, { ref: 'playground' }));
+  assert.equal(list.versions.length, 3);
+  assert.deepEqual(
+    list.versions.filter(row => row.channel === 'branch').map(row => row.version),
+    ['1.3.0', '1.2.0'],
+    '分支行优先保留',
+  );
+  assert.deepEqual(
+    list.versions.filter(row => row.channel === 'stable').map(row => row.version),
+    ['1.1.0'],
+    'tag 让出额度',
+  );
+  assert.equal(list.omitted, 1, '少列的那个 tag 要如实计数');
+});
+
+
+test('limit 只提高这一次读取的上限，保存的 maxVersions 仍是默认', async () => {
+  const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-limit'), timeoutMs: 30000 });
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, maxVersions: 2 },
+  });
+  const source = sourceOf(state.fixture.repos.releases);
+  const base = await resolver.list(source);
+  assert.deepEqual(base.versions.map(row => row.version), ['9.9.8', '0.10.0']);
+  assert.equal(base.limit, 2);
+  assert.equal(base.more, true, '还有没列出的 tag，页面据此显示「展开更多」');
+
+  const more = await resolver.list(source, { limit: 10 });
+  assert.equal(more.limit, 10);
+  assert.equal(more.versions.length, 4, '四次读取拿到全部稳定版本');
+  assert.equal(more.more, false);
+  assert.equal(more.omitted, 0);
+});
+
+test('提交视图按 limit 加深分支窗口，more 表示还有更老的提交', async () => {
+  const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-limit-branch'), timeoutMs: 30000 });
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, maxVersions: 2 },
+  });
+  const source = sourceOf(state.fixture.repos.taggedBranches, { ref: 'playground' });
+  const base = await resolver.list(source, { view: 'commits' });
+  assert.deepEqual(base.versions.map(row => row.version), ['1.3.0', '1.2.0'], '窗口只有两个提交');
+  assert.equal(base.more, true, '分支还有更老的提交没读到');
+
+  const more = await resolver.list(source, { view: 'commits', limit: 10 });
+  assert.deepEqual(more.versions.map(row => row.version), ['1.3.0', '1.2.0', '1.1.0', '1.0.0']);
+  assert.equal(more.more, false);
+});
+
 test('maxVersions 截断时 omitted 报告还剩多少', async () => {
   const repository = new RepositoryCache({ dir: path.join(state.fixture.root, 'cache-max'), timeoutMs: 30000 });
   const resolver = new VersionResolver({
@@ -420,6 +518,105 @@ test('显式分支：切到 main 之后仍能读回 playground', async () => {
   const missing = await state.resolver.list(source, { branch: 'no-such-branch' });
   assert.deepEqual(missing.branches, ['main'], '不存在的分支退回自动计划');
   assert.equal(missing.requestedBranch, null);
+});
+
+
+/** A repository whose remote calls are counted, for the cache-reuse cases below. */
+function countingRepository(dir) {
+  const repository = new RepositoryCache({ dir, timeoutMs: 30000 });
+  const counts = { lsRemote: 0, fetchRef: 0, recentCommits: 0, readFile: 0 };
+  for (const name of Object.keys(counts)) {
+    const original = repository[name].bind(repository);
+    repository[name] = (...args) => {
+      counts[name] += 1;
+      return original(...args);
+    };
+  }
+  return { repository, counts };
+}
+
+test('显式读完同一条分支后切自动跟随，不再拉取任何东西', async () => {
+  const { repository, counts } = countingRepository(path.join(state.fixture.root, 'cache-reuse-branch'));
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, indexTtlMs: 600000 },
+  });
+  const repo = state.fixture.repos.sideBranch;
+  const tip = repo.sameVersion.newer;
+  const source = sourceOf(repo);
+  const explicit = await resolver.list(source, { branch: 'playground', installedCommit: tip });
+  const afterExplicit = { ...counts };
+  // The automatic plan resolves to playground because the installed commit is its tip.
+  const auto = await resolver.list(source, { installedCommit: tip });
+  assert.deepEqual(auto.branches, ['playground']);
+  assert.deepEqual(auto.versions.map(row => row.version), explicit.versions.map(row => row.version));
+  assert.deepEqual(counts, afterExplicit, '自动跟随复用了同一条分支的片段，不该再取远端');
+});
+
+test('切换显示来源时复用标签片段与分支片段', async () => {
+  const { repository, counts } = countingRepository(path.join(state.fixture.root, 'cache-reuse-view'));
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, indexTtlMs: 600000 },
+  });
+  const source = sourceOf(state.fixture.repos.taggedBranches, { ref: 'playground' });
+  await resolver.list(source);
+  const baseline = { ...counts };
+  const tags = await resolver.list(source, { view: 'tags' });
+  const commits = await resolver.list(source, { view: 'commits' });
+  assert.ok(tags.versions.every(row => row.channel !== 'branch'));
+  assert.ok(commits.versions.every(row => row.channel === 'branch'));
+  assert.deepEqual(counts, baseline, '三种来源共用已读的标签行与分支提交行');
+});
+
+test('展开更多只补新增的片段，不重读已有的', async () => {
+  const { repository, counts } = countingRepository(path.join(state.fixture.root, 'cache-reuse-limit'));
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, maxVersions: 2, indexTtlMs: 600000 },
+  });
+  const source = sourceOf(state.fixture.repos.releases);
+  const small = await resolver.list(source);
+  assert.equal(small.versions.length, 2);
+  const baseline = { ...counts };
+  const large = await resolver.list(source, { limit: 10 });
+  assert.equal(large.versions.length, 4);
+  assert.equal(counts.fetchRef - baseline.fetchRef, 2, '只校验新增的两个 tag');
+  assert.equal(counts.readFile - baseline.readFile, 2, '只读新增的两份清单');
+});
+
+test('手动检查会清掉片段并重新读取', async () => {
+  const { repository, counts } = countingRepository(path.join(state.fixture.root, 'cache-reuse-refresh'));
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, indexTtlMs: 600000 },
+  });
+  const source = sourceOf(state.fixture.repos.releases);
+  await resolver.list(source);
+  const baseline = { ...counts };
+  await resolver.list(source, { refresh: true });
+  assert.ok(counts.lsRemote > baseline.lsRemote, '重新检查要重新问远端');
+  assert.ok(counts.fetchRef > baseline.fetchRef, '重新检查要重新校验标签');
+});
+
+test('片段过期后会重新读取', async () => {
+  const { repository, counts } = countingRepository(path.join(state.fixture.root, 'cache-reuse-ttl'));
+  const resolver = new VersionResolver({
+    repository,
+    runtimeVersion: RUNTIME,
+    config: { timeoutMs: 30000, indexTtlMs: 1 },
+  });
+  const repo = state.fixture.repos.sideBranch;
+  const source = sourceOf(repo);
+  await resolver.list(source, { branch: 'playground' });
+  const baseline = { ...counts };
+  await new Promise(resolve => setTimeout(resolve, 10));
+  await resolver.list(source, { branch: 'playground' });
+  assert.ok(counts.recentCommits > baseline.recentCommits || counts.lsRemote > baseline.lsRemote, '过期后要重新读');
 });
 
 test('切换记住的分支提示让固定后的下一次列表仍跟着那条分支', async () => {
