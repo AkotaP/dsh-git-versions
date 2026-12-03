@@ -853,9 +853,32 @@ window.__ModuleLoader__.load({
         if (switched !== undefined) return switched;
         return { version: row?.version, commit: row?.installedCommit };
       };
+      /**
+       * Point a row's list at the version a switch just installed. The list needs no re-read: only the
+       * "current" marker moves, and leaving the old flag behind made two rows read as current.
+       */
+      function markListCurrent(name, target) {
+        const entry = store.rows.get(name);
+        if (entry === undefined || entry.list === undefined || target === undefined) return;
+        const commit = typeof target.commit === 'string' && target.commit !== '' ? target.commit : undefined;
+        const version = typeof target.version === 'string' && target.version !== '' ? target.version : undefined;
+        store.rows.set(name, {
+          ...entry,
+          list: {
+            ...entry.list,
+            installedVersion: version ?? null,
+            installedCommit: commit ?? null,
+            versions: entry.list.versions.map(row => ({
+              ...row,
+              installed: commit !== undefined ? row.commit === commit : row.version === version,
+            })),
+          },
+        });
+      }
       async function afterSwitch(name, target) {
         if (target !== undefined && typeof target.version === 'string') {
           store.current.set(name, { version: target.version, commit: target.commit });
+          markListCurrent(name, target);
         }
         notify();
         // The list on screen is the branch the switch came from, and its rows did not change; re-reading
@@ -1093,7 +1116,15 @@ window.__ModuleLoader__.load({
           ? tr('channel.branchNamed', { ref: version.branch })
           : tr(channel.key);
         const compatibility = compatibilityOf(version);
-        const installed = version?.installed === true || (typeof current?.version === 'string' && version?.version === current.version);
+        // The list can be older than a switch that just changed the installed version, so the current
+        // facts decide the marker (commit first, version second) instead of the row's cached flag.
+        const currentCommit = typeof current?.commit === 'string' && current.commit !== '' ? current.commit : undefined;
+        const currentVersion = typeof current?.version === 'string' && current.version !== '' ? current.version : undefined;
+        const installed = currentCommit !== undefined
+          ? version?.commit === currentCommit
+          : currentVersion !== undefined
+            ? version?.version === currentVersion
+            : version?.installed === true;
         const blocked = switchBlockedReason(row, { ...version, installed });
         const meta = [];
         const date = dateText(version?.publishedAt);
@@ -2108,7 +2139,7 @@ window.__ModuleLoader__.load({
         __internals: {
           t, NS, DICT, dictOf, fill,
           request, controlToken, loadOverview, loadVersions, checkAll, afterSwitch,
-          store, subscribe, isSelfRow, showSelfUpdateOverlay, hideSelfUpdateOverlay, currentOf, sourceMarker, refFromSpec,
+          store, subscribe, isSelfRow, showSelfUpdateOverlay, hideSelfUpdateOverlay, currentOf, markListCurrent, sourceMarker, refFromSpec,
           formatRelativeTime, shortSha, dateText, summaryOf, failureText, canSwitch, switchBlockedReason,
           pendingBuildSelection, buildNameOf, versionBadge, compatibilityOf, sortVersions, compareSemver, parseSemver,
           errorText, outcomeOf, newRequestId, closeEvents, openEvents, ERROR_KEYS, FAILURE_KEYS, CHANNEL_KEYS,
