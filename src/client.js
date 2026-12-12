@@ -64,6 +64,9 @@ const DICT = {
   'self.title': ['正在更新 Git 插件版本', 'Updating the Git plugin versions'],
   'self.body': ['正在切换到 {version}，完成后界面会自动恢复。请不要关闭这个页面。', 'Switching to {version}. The page comes back when the install finishes; keep it open.'],
   'installed': ['已装 {version}', 'installed {version}'],
+  'update.available': ['有新版本 {version}', '{version} available'],
+  'update.hint': ['仓库里有比已装版本更新的版本，只是提醒，不会自动更新。', 'The repository offers a newer version than the installed one. This is only a hint; nothing updates by itself.'],
+  'aria.update': ['{name} 有新版本 {version}', '{name} has a newer version, {version}'],
   'sat.title': ['同仓库子包', 'Same-repository packages'],
   'sat.synced': ['已同步', 'in sync'],
   'sat.behind': ['落后', 'behind'],
@@ -371,6 +374,26 @@ const summaryOf = (list, translate) => {
     sha: shortSha(latest?.commit),
   });
 };
+/**
+ * Whether the read list holds a version newer than the installed one, so a folded row can say
+ * "0.5.0 available" instead of making the person compare the summary line with the badge by hand.
+ * Only a comparable version number counts: an unreadable version is never reported as outdated,
+ * and a list that is older than the installed copy reports nothing.
+ */
+const updateOf = (list, current) => {
+  const versions = Array.isArray(list?.versions) ? list.versions : [];
+  const installed = typeof current?.version === 'string' ? current.version.trim() : '';
+  if (versions.length === 0 || parseSemver(installed) === undefined) return null;
+  /** @type {any} */
+  let newest;
+  for (const row of versions) {
+    if (typeof row?.version !== 'string' || parseSemver(row.version.trim()) === undefined) continue;
+    if (compareSemver(row.version, installed) <= 0) continue;
+    if (newest === undefined || compareSemver(row.version, newest.version) > 0) newest = row;
+  }
+  return newest === undefined ? null : { version: newest.version, commit: newest.commit };
+};
+
 /** Why a version row's switch control is disabled, or null when it works. */
 const switchBlockedReason = (row, version) => {
   if (row === undefined || row === null || version === undefined || version === null) return 'noCommit';
@@ -451,6 +474,7 @@ const CSS = `
 .gitv-badge[data-tone=danger]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
 .gitv-badge[data-tone=warn]{color:var(--dsw-alias-state-warn-primary);border-color:var(--dsw-alias-state-warn-primary)}
 .gitv-badge[data-tone=strong]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-module-platform);border-color:transparent}
+.gitv-badge[data-tone=accent]{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
 .gitv-note{margin:8px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .gitv-note[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
 .gitv-note[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
@@ -1168,6 +1192,8 @@ function GitRowView(props) {
   }, [row.name]);
   const loading = entry !== undefined && entry.phase === 'loading';
   const summary = entry === undefined ? summaryOf(undefined, tr) : (entry.list !== undefined ? summaryOf(entry.list, tr) : summaryOf(undefined, tr));
+  // The list already on screen decides the hint, so a folded row costs no extra remote read.
+  const update = entry?.list === undefined ? null : updateOf(entry.list, current);
   const toggle = () => {
     setExpanded(!expanded);
     if (!expanded && entry === undefined) void loadVersions(row.name);
@@ -1178,6 +1204,15 @@ function GitRowView(props) {
         h('span', { key: 'name', className: 'gitv-name', title: asText(row.name) }, asText(row.name)),
         h('span', { key: 'installed', className: 'gitv-muted' }, tr('installed', { version: asText(current.version) })),
         badgeOf(tr(marker.key, marker.params), marker.tone),
+        update === null || update === undefined
+          ? null
+          : h('span', {
+            key: 'update',
+            className: 'gitv-badge',
+            'data-tone': 'accent',
+            title: tr('update.hint'),
+            'aria-label': tr('aria.update', { name: asText(row.name), version: asText(update.version) }),
+          }, tr('update.available', { version: asText(update.version) })),
         typeof row.title === 'string' && row.title.length > 0 ? h('span', { key: 'title', className: 'gitv-muted' }, row.title) : null,
       ]),
       h('div', { key: 'side', className: 'gitv-row-side' }, [
@@ -1389,6 +1424,12 @@ function DetailBody(props) {
     setOpen(!open);
     if (!open && entry === undefined) void loadVersions(row.name);
   };
+  // Reading the list here costs nothing when the tab already read it, and lets the section say
+  // "a newer version exists" without the person unfolding anything.
+  React.useEffect(() => {
+    if (store.rows.get(row.name) === undefined) void loadVersions(row.name);
+  }, [row.name]);
+  const update = entry?.list === undefined ? null : updateOf(entry.list, current);
   const commit = shortSha(current.commit);
   const marker = sourceMarker(row, entry?.list);
   const markerText = marker === undefined ? '' : (typeof marker === 'string' ? marker : tr(marker.key, marker.params));
@@ -1401,6 +1442,15 @@ function DetailBody(props) {
   return h('section', { className: 'gitv-section', 'aria-label': tr('detailTitle'), 'data-git-versions-detail': true }, [
     h('div', { key: 'head', className: 'gitv-section-head' }, [
       h('h4', { key: 'title', className: 'gitv-section-title' }, tr('detailTitle')),
+      update === null || update === undefined
+        ? null
+        : h('span', {
+          key: 'update',
+          className: 'gitv-badge',
+          'data-tone': 'accent',
+          title: tr('update.hint'),
+          'aria-label': tr('aria.update', { name: asText(row.name), version: asText(update.version) }),
+        }, tr('update.available', { version: asText(update.version) })),
       h('div', { key: 'actions', className: 'gitv-actions' }, [
         buttonOf({ key: 'check', onClick: check }, entry?.list === undefined ? tr('action.checkOne') : tr('action.recheck')),
       ]),
@@ -2137,7 +2187,7 @@ module.exports = {
     store, subscribe, isSelfRow, showSelfUpdateOverlay, hideSelfUpdateOverlay, currentOf, markListCurrent, sourceMarker, refFromSpec,
     formatRelativeTime, shortSha, dateText, summaryOf, failureText, canSwitch, switchBlockedReason,
     pendingBuildSelection, buildNameOf, versionBadge, compatibilityOf, sortVersions, compareSemver, parseSemver,
-    errorText, outcomeOf, newRequestId, closeEvents, openEvents, ERROR_KEYS, FAILURE_KEYS, CHANNEL_KEYS,
+    errorText, outcomeOf, newRequestId, closeEvents, openEvents, ERROR_KEYS, FAILURE_KEYS, CHANNEL_KEYS, updateOf,
     CSS, GitVersionsTab, CacheBar, formatBytes, GitVersionsDetailSection, DetailBody, GitRowView, SatelliteList, VersionList, VersionRow, SwitchDialog,
     VERSION_VIEWS, viewOf,
     satelliteNotesOf,

@@ -73,6 +73,57 @@ function collectText(node, out = []) {
   return out;
 }
 
+test('列表里有比已装版本更新的版本时，提示那一版', () => {
+  const bundle = loadBundle();
+  const updateOf = bundle.__internals.updateOf;
+  const list = {
+    versions: [
+      { version: '0.2.0', commit: 'c', installed: false },
+      { version: '0.1.0', commit: 'b', installed: false },
+      { version: '0.3.0-rc.1', commit: 'd', installed: false },
+    ],
+  };
+  assert.deepEqual(updateOf(list, { version: '0.1.0', commit: 'b' }), { version: '0.3.0-rc.1', commit: 'd' }, '取最高的那一版');
+
+  assert.equal(updateOf(list, { version: '0.3.0-rc.1', commit: 'd' }), null, '已装就是最新时不提示');
+  assert.equal(
+    updateOf(list, { version: '1.0.0', commit: 'e' }),
+    null,
+    '装的是更新的版本（比如分支提交）时不提示',
+  );
+  assert.equal(updateOf(list, { version: 'nonsense' }), null, '版本号读不懂时不猜');
+  assert.equal(updateOf({ versions: [] }, { version: '0.1.0' }), null, '空列表不提示');
+  assert.equal(updateOf(undefined, { version: '0.1.0' }), null, '没有列表时不提示');
+});
+
+test('折叠的行上能看到「有新版本」，已是最新时看不到', () => {
+  const bundle = loadBundle();
+  const internals = bundle.__internals;
+  const store = internals.store;
+  store.rows.clear();
+  const row = {
+    name: 'pkg', version: '0.1.0', installedCommit: 'b', removable: true, error: null, satellites: [],
+  };
+  const list = {
+    installedVersion: '0.1.0', installedCommit: 'b',
+    versions: [
+      { version: '0.2.0', commit: 'c', channel: 'stable', compatibility: { compatible: true, requirements: {} }, installed: false },
+      { version: '0.1.0', commit: 'b', channel: 'stable', compatibility: { compatible: true, requirements: {} }, installed: true },
+    ],
+  };
+  store.rows.set('pkg', { phase: 'done', list, branch: undefined, view: 'all', limit: undefined });
+  const outdated = collectText(internals.GitRowView({ row, t: internals.t }));
+  assert.ok(outdated.some(text => text.includes('有新版本')), '行头要说明有更新：' + JSON.stringify(outdated.slice(0, 12)));
+  assert.ok(outdated.some(text => text.includes('0.2.0')), '提示里要写出版本号');
+
+  store.rows.set('pkg', {
+    phase: 'done', branch: undefined, view: 'all', limit: undefined,
+    list: { ...list, installedVersion: '0.2.0', installedCommit: 'c', versions: list.versions.map(item => ({ ...item, installed: item.version === '0.2.0' })) },
+  });
+  const fresh = collectText(internals.GitRowView({ row: { ...row, version: '0.2.0', installedCommit: 'c' }, t: internals.t }));
+  assert.equal(fresh.some(text => text.includes('有新版本')), false, '已是最新时不显示提示');
+});
+
 test('切换成功后，列表里的“当前”标记立刻只留在新版本上', () => {
   const bundle = loadBundle();
   const store = bundle.__internals.store;
