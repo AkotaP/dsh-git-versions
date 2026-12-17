@@ -39,7 +39,7 @@ Bare repositories live under `<DSH_HOME>/cache/git-versions/<sha1 of the url>`, 
 
 ## Network and proxies
 
-Every remote read runs through a `git` child process this plugin starts, and that child keeps the caller's `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case), so a machine that reaches GitHub only through an environment proxy behaves like the Host's own plugin install. A proxy set in git configuration (`git config --global http.proxy`) works as well. `timeoutMs` bounds each command.
+Every remote read runs through a `git` child process this plugin starts, and that child keeps the caller's `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case), so a machine that reaches GitHub only through an environment proxy behaves like the Host's own plugin install. A proxy set in git configuration (`git config --global http.proxy`) works as well. `timeoutMs` bounds each command: at its deadline the child is killed together with the ssh / remote helpers it started, and the caller is answered after at most one more second whether or not the pipes closed. Repository tasks also queue and run under their own deadlines and release their slot on timeout, so a later check never waits behind a stuck one forever. Requests from the page that get no answer within 60 seconds are aborted, keeping the row's previous list and showing a retryable error.
 
 ## What a switch does
 

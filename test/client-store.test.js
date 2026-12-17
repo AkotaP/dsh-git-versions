@@ -73,6 +73,64 @@ function collectText(node, out = []) {
   return out;
 }
 
+test('请求超时会中止底层 fetch 并返回可重试的超时错误', async () => {
+  const bundle = loadBundle();
+  const originalFetch = globalThis.fetch;
+  let aborted = false;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'http://127.0.0.1');
+    if (url.pathname.endsWith('/handshake')) return reply(200, { token: 'test-token' });
+    return new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+    });
+  };
+  try {
+    await assert.rejects(
+      bundle.__internals.request('/versions?name=pkg', undefined, { timeoutMs: 30 }),
+      error => error.code === 'timeout' && error.message.includes('超时'),
+    );
+    assert.equal(aborted, true, '超时后要中止底层 fetch');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('同一条版本行发起新读取时，会取消还在等待的旧请求', async () => {
+  const bundle = loadBundle();
+  const store = bundle.__internals.store;
+  store.rows.clear();
+  const originalFetch = globalThis.fetch;
+  const signals = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'http://127.0.0.1');
+    if (url.pathname.endsWith('/handshake')) return reply(200, { token: 'test-token' });
+    if (url.searchParams.get('stale') === '1') return reply(404, { error: 'nothing cached' });
+    signals.push(init.signal);
+    const branch = url.searchParams.get('branch') ?? 'auto';
+    if (branch === 'a') {
+      return new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+    }
+    return reply(200, { name: 'pkg', view: 'all', limit: 10, branches: [branch], versions: [], marker: branch });
+  };
+  try {
+    const slow = bundle.__internals.loadVersions('pkg', { branch: 'a' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const fast = bundle.__internals.loadVersions('pkg', { branch: 'b' });
+    await Promise.all([slow, fast]);
+    assert.equal(signals.length, 2);
+    assert.equal(signals[0].aborted, true, '被替换的旧请求应被取消');
+    assert.equal(signals[1].aborted, false);
+    assert.equal(store.rows.get('pkg').phase, 'done');
+    assert.equal(store.rows.get('pkg').branch, 'b');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 test('列表里有比已装版本更新的版本时，提示那一版', () => {
   const bundle = loadBundle();
   const updateOf = bundle.__internals.updateOf;

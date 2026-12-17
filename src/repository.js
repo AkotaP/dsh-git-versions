@@ -85,8 +85,12 @@ export class RepositoryCache {
     this.maxRepositoryBytes = Math.max(64 * 1024 * 1024, Math.floor(this.maxBytes / 4));
     this.logger = options.logger;
     this.applyConfig();
-    /** @type {Map<string, Promise<unknown>>} */
+    /** Per-repository queues: one holder and the callers waiting for it. */
+    /** @type {Map<string, { busy: boolean, waiters: { resolve: (release: () => void) => void, reject: (error: Error) => void, timer?: NodeJS.Timeout }[] }>} */
     this.locks = new Map();
+    /** Test/constructor overrides for the lock deadline; undefined derives them from timeoutMs. */
+    this.lockWaitMs = Number.isFinite(options.lockWaitMs) && options.lockWaitMs > 0 ? options.lockWaitMs : undefined;
+    this.lockTaskMs = Number.isFinite(options.lockTaskMs) && options.lockTaskMs > 0 ? options.lockTaskMs : undefined;
     /** @type {Map<string, boolean>} */
     this.filterSupported = new Map();
     /** @type {boolean | undefined} */
@@ -163,24 +167,81 @@ export class RepositoryCache {
 
   /**
    * Run one operation with exclusive use of a repository directory, so two fetches never share an index.
+   * Waiting and execution are both bounded: a task that never settles must not hold the lock (and
+   * every later check queued behind it) forever. A timed-out task releases the lock; the git
+   * commands it started still have their own deadline.
    * @template T
    * @param {string} key
    * @param {() => Promise<T>} task
+   * @param {{ waitMs?: number, taskMs?: number }} [options]
    * @returns {Promise<T>}
    */
-  async exclusive(key, task) {
-    const previous = this.locks.get(key) ?? Promise.resolve();
-    let release = () => {};
-    const current = new Promise(resolve => { release = resolve; });
-    const chained = previous.then(() => current);
-    this.locks.set(key, chained);
-    await previous;
+  async exclusive(key, task, options = {}) {
+    const waitMs = Number.isFinite(options.waitMs) && options.waitMs > 0
+      ? options.waitMs : this.lockWaitMs ?? Math.max(120_000, this.timeoutMs * 12);
+    const taskMs = Number.isFinite(options.taskMs) && options.taskMs > 0
+      ? options.taskMs : this.lockTaskMs ?? Math.max(120_000, this.timeoutMs * 6);
+    const release = await this.acquire(key, waitMs);
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
     try {
-      return await task();
+      return await Promise.race([
+        Promise.resolve().then(task),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            this.logger?.warn?.('git-versions: repository task exceeded ' + String(taskMs) + ' ms; releasing its lock');
+            reject(new GitError('timeout', 'the repository task timed out after ' + String(taskMs) + ' ms'));
+          }, taskMs);
+        }),
+      ]);
     } finally {
+      clearTimeout(timer);
       release();
-      if (this.locks.get(key) === chained) this.locks.delete(key);
     }
+  }
+
+  /**
+   * Take one place in a repository's queue. Resolves with the release callback, or rejects when
+   * the wait exceeds waitMs so a stuck holder cannot queue callers forever.
+   * @param {string} key
+   * @param {number} waitMs
+   * @returns {Promise<() => void>}
+   */
+  acquire(key, waitMs) {
+    let gate = this.locks.get(key);
+    if (gate === undefined) {
+      gate = { busy: false, waiters: [] };
+      this.locks.set(key, gate);
+    }
+    const makeRelease = () => {
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const next = gate.waiters.shift();
+        if (next !== undefined) {
+          clearTimeout(next.timer);
+          next.resolve(makeRelease());
+          return;
+        }
+        gate.busy = false;
+        if (this.locks.get(key) === gate) this.locks.delete(key);
+      };
+    };
+    if (!gate.busy) {
+      gate.busy = true;
+      return Promise.resolve(makeRelease());
+    }
+    return new Promise((resolve, reject) => {
+      /** @type {{ resolve: (release: () => void) => void, reject: (error: Error) => void, timer?: NodeJS.Timeout }} */
+      const waiter = { resolve, reject };
+      waiter.timer = setTimeout(() => {
+        const index = gate.waiters.indexOf(waiter);
+        if (index !== -1) gate.waiters.splice(index, 1);
+        reject(new GitError('timeout', 'timed out waiting ' + String(waitMs) + ' ms for the repository lock'));
+      }, waitMs);
+      gate.waiters.push(waiter);
+    });
   }
 
   /** Confirm git runs at least once; Windows reports a missing command as an ordinary exit code. */

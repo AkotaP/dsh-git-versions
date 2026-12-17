@@ -39,7 +39,7 @@
 
 ## 网络与代理
 
-远端都由本插件自己起的 `git` 子进程读取，环境沿用调用方：`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`（大小写均可）会原样传给 git，所以只开系统代理、或依靠 TUN 出网的机器，行为与 DSH 自身安装插件一致。写在 git 配置里的代理（`git config --global http.proxy`）同样有效。单条命令的超时由配置项 `timeoutMs` 控制。
+远端都由本插件自己起的 `git` 子进程读取，环境沿用调用方：`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`（大小写均可）会原样传给 git，所以只开系统代理、或依靠 TUN 出网的机器，行为与 DSH 自身安装插件一致。写在 git 配置里的代理（`git config --global http.proxy`）同样有效。单条命令的超时由配置项 `timeoutMs` 控制：到点会连同它派生的 ssh / remote helper 一起结束，并最多再等 1 秒关闭管道，之后无论子进程是否已退出都返回超时结果。同一仓库的取数任务排队与执行各有时限，超时会释放占位，后来的检查不会无限排在它后面。页面发往宿主的请求 60 秒没有完成会中止，行内保留上一次的列表并显示可重试的提示。
 
 ## 切换做了什么
 

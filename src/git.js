@@ -47,24 +47,59 @@ export function gitEnv(parent = process.env) {
   };
 }
 
+/** How long a killed process tree gets to close its pipes before the caller is answered anyway. */
+const KILL_GRACE_MS = 1000;
+
 /**
- * Run one Git command.
+ * Terminate a Git child together with every helper it started. `child.kill()` alone only reaches
+ * the direct process: on Windows git.exe leaves git-remote-https.exe / ssh.exe alive holding the
+ * inherited stdio pipes, and on POSIX the same happens without killing the process group.
+ * @param {import('node:child_process').ChildProcess} child
+ */
+export function killProcessTree(child) {
+  const pid = child.pid;
+  if (pid === undefined || pid === null) return;
+  if (process.platform === 'win32') {
+    // /T walks the snapshot of children so helpers are killed with their parent; ask it before
+    // child.kill() in case the parent disappears first and the tree can no longer be discovered.
+    try {
+      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => {});
+      killer.unref();
+    } catch { /* fall back to child.kill below */ }
+    // taskkill is asynchronous: give it a head start, then terminate the direct child regardless.
+    const direct = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, 50);
+    direct.unref?.();
+    return;
+  }
+  // The child was spawned as its own process-group leader (detached), so the negative pid reaches
+  // ssh / remote helpers as well as git itself.
+  try { process.kill(-pid, 'SIGKILL'); return; } catch { /* not a group leader */ }
+  try { child.kill('SIGKILL'); } catch { /* already gone */ }
+}
+
+/**
+ * Run one child process with a hard deadline that always settles.
+ * @param {string} command
  * @param {readonly string[]} args
- * @param {{ cwd?: string, timeoutMs?: number, maxBytes?: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv }} [options]
+ * @param {{ cwd?: string, timeoutMs?: number, maxBytes?: number, killGraceMs?: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv }} [options]
  * @returns {Promise<{ code: number | null, stdout: string, stderr: string, timedOut: boolean, overflowed: boolean, missing: boolean }>}
  */
-export function runGit(args, options = {}) {
+export function runProcess(command, args, options = {}) {
   const timeoutMs = options.timeoutMs ?? 8000;
   const maxBytes = options.maxBytes ?? 4 * 1024 * 1024;
+  const killGraceMs = Number.isFinite(options.killGraceMs) && options.killGraceMs >= 0 ? options.killGraceMs : KILL_GRACE_MS;
   return new Promise((resolve) => {
     /** @type {import('node:child_process').ChildProcess} */
     let child;
     try {
-      child = spawn('git', [...args], {
+      child = spawn(command, [...args], {
         cwd: options.cwd,
-        env: gitEnv(options.env),
+        env: options.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        // On POSIX a new process group lets the deadline take ssh / remote helpers down with git.
+        detached: process.platform !== 'win32',
       });
     } catch (error) {
       resolve({ code: null, stdout: '', stderr: String(error), timedOut: false, overflowed: false, missing: true });
@@ -75,13 +110,32 @@ export function runGit(args, options = {}) {
     let overflowed = false;
     let timedOut = false;
     let settled = false;
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
+    /** @type {NodeJS.Timeout | undefined} */
+    let graceTimer;
     const finish = (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       options.signal?.removeEventListener('abort', abort);
+      // A helper that survived the kill may still hold the inherited pipes open. Destroy our ends
+      // so the process does not wait for a 'close' event that will never arrive.
+      try { child.stdout?.destroy(); } catch { /* already closed */ }
+      try { child.stderr?.destroy(); } catch { /* already closed */ }
       resolve({ code, stdout, stderr, timedOut, overflowed, missing: false });
     };
+    const terminate = () => {
+      killProcessTree(child);
+      if (graceTimer !== undefined) return;
+      // Even if a helper escaped the tree kill, answer at the deadline instead of hanging forever.
+      graceTimer = setTimeout(() => { finish(null); }, killGraceMs);
+    };
+    timer = setTimeout(() => { timedOut = true; terminate(); }, timeoutMs);
+    const abort = () => { timedOut = true; terminate(); };
+    options.signal?.addEventListener('abort', abort, { once: true });
+    if (options.signal?.aborted === true) abort();
     const collect = (stream, chunk) => {
       const text = String(chunk);
       if (stream === 'stdout') {
@@ -92,21 +146,21 @@ export function runGit(args, options = {}) {
         stderr += text;
       }
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { child.kill('SIGKILL'); } catch { /* already gone */ }
-    }, timeoutMs);
-    const abort = () => {
-      timedOut = true;
-      try { child.kill('SIGKILL'); } catch { /* already gone */ }
-    };
-    options.signal?.addEventListener('abort', abort, { once: true });
-    if (options.signal?.aborted === true) abort();
     child.stdout?.on('data', chunk => { collect('stdout', chunk); });
     child.stderr?.on('data', chunk => { collect('stderr', chunk); });
     child.on('error', error => { stderr += String(error); finish(null); });
     child.on('close', code => { finish(code); });
   });
+}
+
+/**
+ * Run one Git command.
+ * @param {readonly string[]} args
+ * @param {{ cwd?: string, timeoutMs?: number, maxBytes?: number, killGraceMs?: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv }} [options]
+ * @returns {Promise<{ code: number | null, stdout: string, stderr: string, timedOut: boolean, overflowed: boolean, missing: boolean }>}
+ */
+export function runGit(args, options = {}) {
+  return runProcess('git', args, { ...options, env: gitEnv(options.env) });
 }
 
 /** Output that names a connection failure or a deadline rather than a refusal by the server. */

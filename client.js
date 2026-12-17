@@ -175,6 +175,7 @@ window.__ModuleLoader__.load({
         'error.handshake': ['无法获取插件令牌（HTTP {status}）。', 'Could not obtain the plugin token (HTTP {status}).'],
         'error.tokenInvalid': ['宿主返回的令牌无效。', 'The host returned an invalid token.'],
         'error.network': ['无法连接宿主：{message}', 'Could not reach the host: {message}'],
+        'error.timeout': ['请求超时（等待 {seconds} 秒），请重试。', 'The request timed out after {seconds}s; please retry.'],
         'aria.dialog': ['切换版本确认', 'Version switch confirmation'],
         'aria.versionsOf': ['{name} 的版本列表', 'Versions of {name}'],
         'aria.toggleRow': ['切换版本：{name}', 'Switch version: {name}'],
@@ -673,11 +674,11 @@ window.__ModuleLoader__.load({
        */
       let cachedToken;
       let handshakePreferred = false;
-      async function controlToken() {
+      async function controlToken(signal) {
         const injected = typeof window === 'undefined' ? undefined : window[TOKEN_GLOBAL];
         if (!handshakePreferred && typeof injected === 'string' && injected.length > 0) return injected;
         if (cachedToken !== undefined) return cachedToken;
-        const response = await fetch(ENDPOINT + '/handshake', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
+        const response = await fetch(ENDPOINT + '/handshake', { method: 'GET', cache: 'no-store', credentials: 'same-origin', signal });
         if (!response.ok) {
           const failure = new Error(t('error.handshake', { status: response.status }));
           failure.status = response.status;
@@ -688,48 +689,78 @@ window.__ModuleLoader__.load({
         cachedToken = payload.token;
         return cachedToken;
       }
-      async function request(path, body) {
+      /** Every control route gets one minute: long enough for a slow refresh, short enough to retry. */
+      const REQUEST_TIMEOUT_MS = 60000;
+      const LIST_REQUEST_TIMEOUT_MS = 60000;
+      async function request(path, body, options) {
+        const timeoutMs = Number.isFinite(options?.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : REQUEST_TIMEOUT_MS;
+        const controller = new AbortController();
+        const outer = options?.signal;
+        const forwardAbort = () => { controller.abort(); };
+        if (outer !== undefined) {
+          if (outer.aborted) controller.abort();
+          else outer.addEventListener('abort', forwardAbort, { once: true });
+        }
+        // A request that never answers must not leave its row spinning forever: the deadline aborts
+        // the fetch and surfaces a retryable timeout error instead.
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
         const send = async () => {
-          const token = await controlToken();
-          const headers = { 'content-type': 'application/json' };
-          if (typeof token === 'string' && token.length > 0) headers[TOKEN_HEADER] = token;
+          let token;
           let response;
+          let text;
           try {
+            token = await controlToken(controller.signal);
+            const headers = { 'content-type': 'application/json' };
+            if (typeof token === 'string' && token.length > 0) headers[TOKEN_HEADER] = token;
             response = await fetch(ENDPOINT + path, {
               method: body === undefined ? 'GET' : 'POST',
               headers,
               cache: 'no-store',
               credentials: 'same-origin',
+              signal: controller.signal,
               ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
+            text = await response.text();
           } catch (cause) {
+            if (timedOut) {
+              const failure = new Error(t('error.timeout', { seconds: Math.max(1, Math.round(timeoutMs / 1000)) }));
+              failure.code = 'timeout';
+              throw failure;
+            }
+            // A handshake failure already carries its own status and localized message.
+            if (typeof cause?.status === 'number') throw cause;
             const failure = new Error(t('error.network', { message: String(cause?.message ?? cause) }));
             failure.cause = cause;
             throw failure;
           }
-          const text = await response.text();
           let payload;
           try { payload = text.length === 0 ? {} : JSON.parse(text); } catch { payload = {}; }
           return { response, payload };
         };
-        let result = await send();
-        if (result.response.status === 403) {
-          // The host rotated its token, or this page never had one: take the authoritative token once and retry.
-          cachedToken = undefined;
-          handshakePreferred = true;
-          result = await send();
+        try {
+          let result = await send();
+          if (result.response.status === 403) {
+            // The host rotated its token, or this page never had one: take the authoritative token once and retry.
+            cachedToken = undefined;
+            handshakePreferred = true;
+            result = await send();
+          }
+          if (!result.response.ok) {
+            const hostError = result.payload?.error;
+            const message = typeof hostError === 'string'
+              ? hostError
+              : (typeof hostError?.message === 'string' ? hostError.message : 'HTTP ' + result.response.status);
+            const failure = new Error(message);
+            failure.status = result.response.status;
+            failure.error = hostError;
+            throw failure;
+          }
+          return result.payload;
+        } finally {
+          clearTimeout(timer);
+          if (outer !== undefined) outer.removeEventListener('abort', forwardAbort);
         }
-        if (!result.response.ok) {
-          const hostError = result.payload?.error;
-          const message = typeof hostError === 'string'
-            ? hostError
-            : (typeof hostError?.message === 'string' ? hostError.message : 'HTTP ' + result.response.status);
-          const failure = new Error(message);
-          failure.status = result.response.status;
-          failure.error = hostError;
-          throw failure;
-        }
-        return result.payload;
       }
 
       /**
@@ -790,6 +821,8 @@ window.__ModuleLoader__.load({
       /** The newest read per row wins: a slow answer for a branch, view or limit the page has left behind
        * must not overwrite the selection the person clicked after it. */
       let loadSeq = 0;
+      /** The request each row is waiting on, so a newer read cancels the one it replaces. */
+      const inflight = new Map();
       async function loadVersions(name, options) {
         const refresh = options !== undefined && options.refresh === true;
         const branch = typeof options?.branch === 'string' && options.branch !== '' ? options.branch : undefined;
@@ -807,51 +840,60 @@ window.__ModuleLoader__.load({
         if (!refresh && previous !== undefined && previous.phase === 'loading'
           && previous.branch === branch && previous.view === view && previous.limit === limit) return undefined;
         const seq = ++loadSeq;
+        const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
+        const waiting = inflight.get(name);
+        if (waiting?.controller !== undefined) { try { waiting.controller.abort(); } catch { /* already gone */ } }
+        inflight.set(name, { seq, controller });
         store.rows.set(name, { phase: 'loading', list: previous?.list, error: undefined, checkedAt: previous?.checkedAt, branch, view, limit, seq });
         notify();
         // Paint what the host already has on disk before asking the remote: a restarted page shows the
         // last known versions (with the row's spinner) instead of "not checked yet" until the read ends.
-        if (!refresh && previous === undefined) {
-          const cached = await requestCachedList(name, branch, view, limit);
-          const current = store.rows.get(name);
-          if (cached !== undefined && current !== undefined && current.phase === 'loading'
-            && current.seq === seq && current.branch === branch && current.view === view && current.limit === limit && current.list === undefined) {
-            store.rows.set(name, { ...current, list: cached });
-            notify();
-          }
-        }
         try {
-          const query = '?name=' + encodeURIComponent(name)
-            + (refresh ? '&refresh=1' : '')
-            + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch))
-            + '&view=' + encodeURIComponent(view)
-            + (limit === undefined ? '' : '&limit=' + String(limit));
-          const list = await request('/versions' + query);
-          // A newer read for this row has started (another branch, view or limit). This answer describes
-          // what the page has left behind, so it must not replace the current selection.
-          const settled = store.rows.get(name);
-          if (settled === undefined || settled.seq !== seq) return list;
-          store.rows.set(name, { phase: 'done', list, error: undefined, checkedAt: Date.now(), branch, view, limit, seq });
-          notify();
-          return list;
-        } catch (error) {
-          // Whatever the row was painting (a previous list or the stale paint) stays visible next to the
-          // error, so a failed refresh does not blank what the profile already knew.
-          const current = store.rows.get(name);
-          if (current === undefined || current.seq !== seq) return undefined;
-          store.rows.set(name, { phase: 'error', list: current?.list, error, checkedAt: Date.now(), branch, view, limit, seq });
-          notify();
-          return undefined;
+          if (!refresh && previous === undefined) {
+            const cached = await requestCachedList(name, branch, view, limit, controller?.signal);
+            const current = store.rows.get(name);
+            if (cached !== undefined && current !== undefined && current.phase === 'loading'
+              && current.seq === seq && current.branch === branch && current.view === view && current.limit === limit && current.list === undefined) {
+              store.rows.set(name, { ...current, list: cached });
+              notify();
+            }
+          }
+          try {
+            const query = '?name=' + encodeURIComponent(name)
+              + (refresh ? '&refresh=1' : '')
+              + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch))
+              + '&view=' + encodeURIComponent(view)
+              + (limit === undefined ? '' : '&limit=' + String(limit));
+            const list = await request('/versions' + query, undefined, { signal: controller?.signal, timeoutMs: LIST_REQUEST_TIMEOUT_MS });
+            // A newer read for this row has started (another branch, view or limit). This answer describes
+            // what the page has left behind, so it must not replace the current selection.
+            const settled = store.rows.get(name);
+            if (settled === undefined || settled.seq !== seq) return list;
+            store.rows.set(name, { phase: 'done', list, error: undefined, checkedAt: Date.now(), branch, view, limit, seq });
+            notify();
+            return list;
+          } catch (error) {
+            // Whatever the row was painting (a previous list or the stale paint) stays visible next to the
+            // error, so a failed refresh does not blank what the profile already knew.
+            const current = store.rows.get(name);
+            if (current === undefined || current.seq !== seq) return undefined;
+            store.rows.set(name, { phase: 'error', list: current?.list, error, checkedAt: Date.now(), branch, view, limit, seq });
+            notify();
+            return undefined;
+          }
+        } finally {
+          const current = inflight.get(name);
+          if (current !== undefined && current.seq === seq) inflight.delete(name);
         }
       }
       /** The last list the host read for this row, whatever its age; undefined when it has none. */
-      async function requestCachedList(name, branch, view, limit) {
+      async function requestCachedList(name, branch, view, limit, signal) {
         const query = '?name=' + encodeURIComponent(name) + '&stale=1'
           + (branch === undefined ? '' : '&branch=' + encodeURIComponent(branch))
           + '&view=' + encodeURIComponent(view)
           + (limit === undefined ? '' : '&limit=' + String(limit));
         try {
-          return await request('/versions' + query);
+          return await request('/versions' + query, undefined, { signal });
         } catch {
           // A missing cache is an ordinary answer, not a failure worth showing.
           return undefined;
@@ -2189,6 +2231,7 @@ window.__ModuleLoader__.load({
         __internals: {
           t, NS, DICT, dictOf, fill,
           request, controlToken, loadOverview, loadVersions, checkAll, afterSwitch,
+          inflight, REQUEST_TIMEOUT_MS, LIST_REQUEST_TIMEOUT_MS,
           store, subscribe, isSelfRow, showSelfUpdateOverlay, hideSelfUpdateOverlay, currentOf, markListCurrent, sourceMarker, refFromSpec,
           formatRelativeTime, shortSha, dateText, summaryOf, failureText, canSwitch, switchBlockedReason,
           pendingBuildSelection, buildNameOf, versionBadge, compatibilityOf, sortVersions, compareSemver, parseSemver,

@@ -12,6 +12,7 @@ A DSH plugin for managing the versions of plugins installed from Git: list a rep
 - Cache maintenance: the tab shows the cache folder, its size and the repository count, with open-folder and clear actions; version lists are persisted, so a restarted Host paints the last result first and refreshes behind it instead of resetting every row to “not checked yet”.
 - Same-repository packages: other packages in the same repository (such as `components/xp` of `dsh-chime`) appear under the main row with their installed version, commit and sync state. A switch installs them first, verifies them together, rolls the whole group back on failure, and lets the dialog leave one behind.
 - Newer version hint: when the installed version is below the newest one a repository offers, the row says "x.y.z available" so nothing has to be unfolded and compared by hand (a hint only; nothing updates by itself).
+- No stuck checks: a timed-out git command takes its helpers down with it, repository locks are bounded too, and a page request that gets no answer within 60 seconds aborts with the old list kept and a retry offered.
 - Self-update notice: switching the plugin itself shows a progress dialog styled like the confirmation, and the UI returns once the install finishes.
 - Switching with an explicit confirmation, a downtime notice, a compatibility risk checkbox, per-item build-script approval, and automatic rollback on failure.
 - A read-only agent tool, `git_plugin_versions`.
